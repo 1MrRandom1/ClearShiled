@@ -29,9 +29,12 @@ register('+', (a, b) =>
 // a + b = ~(~a - b)                  [negation identity]
 register('+', (a, b) =>
   `(int)(~(~(unsigned)(${a}) - (unsigned)(${b})))`);
-// a + b = (a - 1) + (b + 1)          [shift balance — different textual shape]
+// a + b = (a - 1) + (b + 1)          [shift balance]
 register('+', (a, b) =>
   `(int)((unsigned)(${a}) - 1U) + (int)((unsigned)(${b}) + 1U)`);
+// a + b = ((a|b) << 1) - (a^b)       [shift-OR form: 2*(a|b) = 2*(a^b)+2*(a&b), minus a^b = a+b]
+register('+', (a, b) =>
+  `(int)((((unsigned)(${a}) | (unsigned)(${b})) << 1) - ((unsigned)(${a}) ^ (unsigned)(${b})))`);
 
 // ── Subtraction ───────────────────────────────────────────────────────────────
 // a - b = (a^~b) + (a&~b)*2 + 1
@@ -43,6 +46,9 @@ register('-', (a, b) =>
 // a - b = (a + (~b + 1))             [two's complement negation]
 register('-', (a, b) =>
   `(int)((unsigned)(${a}) + (~(unsigned)(${b}) + 1U))`);
+// a - b = (a | ~b) + (a & ~b) + 1   [OR+AND decomposition of negated b]
+register('-', (a, b) =>
+  `(int)((unsigned)(${a}) | ~(unsigned)(${b})) + (int)((unsigned)(${a}) & ~(unsigned)(${b})) + 1`);
 
 // ── Bitwise OR ────────────────────────────────────────────────────────────────
 // a | b = (a^b) + (a&b)
@@ -54,6 +60,9 @@ register('|', (a, b) =>
 // a | b = (a + b) - (a & b)          [set-union formula]
 register('|', (a, b) =>
   `(int)((unsigned)(${a}) + (unsigned)(${b})) - (int)((unsigned)(${a}) & (unsigned)(${b}))`);
+// a | b = (a & b) ^ (a ^ b)          [union = intersection XOR symmetric-difference]
+register('|', (a, b) =>
+  `(int)(((unsigned)(${a}) & (unsigned)(${b})) ^ ((unsigned)(${a}) ^ (unsigned)(${b})))`);
 
 // ── Bitwise XOR ───────────────────────────────────────────────────────────────
 // a ^ b = (a+b) - (a&b)*2
@@ -62,6 +71,9 @@ register('^', (a, b) =>
 // a ^ b = (a|b) - (a&b)
 register('^', (a, b) =>
   `(int)((unsigned)(${a}) | (unsigned)(${b})) - (int)((unsigned)(${a}) & (unsigned)(${b}))`);
+// a ^ b = 2*(a|b) - (a+b)            [2*union minus sum]
+register('^', (a, b) =>
+  `(int)(((unsigned)(${a}) | (unsigned)(${b})) * 2U - ((unsigned)(${a}) + (unsigned)(${b})))`);
 
 // ── Bitwise AND ───────────────────────────────────────────────────────────────
 // a & b = (a+b) - (a|b)
@@ -73,6 +85,9 @@ register('&', (a, b) =>
 // a & b = (a - (a & ~b))             [mask subtraction]
 register('&', (a, b) =>
   `(int)((unsigned)(${a}) - ((unsigned)(${a}) & ~(unsigned)(${b})))`);
+// a & b = (a ^ b) ^ (a | b)          [XOR-OR identity: set-symmetric diff of union and XOR]
+register('&', (a, b) =>
+  `(int)(((unsigned)(${a}) ^ (unsigned)(${b})) ^ ((unsigned)(${a}) | (unsigned)(${b})))`);
 
 // ── Multiplication ─────────────────────────────────────────────────────────────
 // All three identities are correct over Z/2^32 (verified by exhaustive cases).
