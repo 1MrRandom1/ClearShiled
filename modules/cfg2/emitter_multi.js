@@ -80,6 +80,23 @@ function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     lines.push(`      }`);
   }
 
+  // Fake unreachable case blocks (dead but structurally valid paths)
+  { const fc = 1 + (rng() % 2);
+    for (let _f = 0; _f < fc; _f++) {
+      const fid = newStateId(rng);
+      const fv  = '_fk' + (rng() >>> 0).toString(16).slice(-4);
+      const fv2 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const fv3 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const tgt = blocks.length > 0 ? blocks[rng() % blocks.length].id : exitId;
+      lines.push(`      case ${fid}: {`);
+      lines.push(`        volatile unsigned ${fv} = 0x${fv2}U;`);
+      lines.push(`        ${fv} ^= (${fv} << 3) | (${fv} >> 29);`);
+      lines.push(`        ${fv} += 0x${fv3}U; (void)${fv};`);
+      lines.push(`        { ${splitTransition(tgt)} break; }`);
+      lines.push(`      }`);
+    }
+  }
+
   lines.push(`      case ${exitId}: default: {`);
   if (isVoid) lines.push(`        return;`);
   else        lines.push(`        return ${rvName};`);
@@ -145,6 +162,23 @@ function emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls) {
       lines.push(`      ${splitTransition(b.next || exitId)}`);
     }
     lines.push(`    }`);
+  }
+
+  // Fake unreachable else-if branches — dead paths a static analyzer enumerates
+  { const fc = 1 + (rng() % 2);
+    for (let _f = 0; _f < fc; _f++) {
+      const fid = newStateId(rng);
+      const fv  = '_fk' + (rng() >>> 0).toString(16).slice(-4);
+      const fv2 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const fv3 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const tgt = blocks.length > 0 ? blocks[rng() % blocks.length].id : exitId;
+      lines.push(`    else if (${svCur} == ${fid}) {`);
+      lines.push(`      volatile unsigned ${fv} = 0x${fv2}U;`);
+      lines.push(`      ${fv} ^= (${fv} << 3) | (${fv} >> 29);`);
+      lines.push(`      ${fv} += 0x${fv3}U; (void)${fv};`);
+      lines.push(`      ${splitTransition(tgt)}`);
+      lines.push(`    }`);
+    }
   }
 
   lines.push(`    else {`);
@@ -217,6 +251,23 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
       lines.push(`        { ${tripleTransition(b.next || exitId)} break; }`);
     }
     lines.push(`      }`);
+  }
+
+  // Fake unreachable case blocks (dead but structurally valid paths)
+  { const fc = 1 + (rng() % 2);
+    for (let _f = 0; _f < fc; _f++) {
+      const fid = newStateId(rng);
+      const fv  = '_fk' + (rng() >>> 0).toString(16).slice(-4);
+      const fv2 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const fv3 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      const tgt = blocks.length > 0 ? blocks[rng() % blocks.length].id : exitId;
+      lines.push(`      case ${fid}: {`);
+      lines.push(`        volatile unsigned ${fv} = 0x${fv2}U;`);
+      lines.push(`        ${fv} ^= (${fv} << 3) | (${fv} >> 29);`);
+      lines.push(`        ${fv} += 0x${fv3}U; (void)${fv};`);
+      lines.push(`        { ${tripleTransition(tgt)} break; }`);
+      lines.push(`      }`);
+    }
   }
 
   lines.push(`      case ${exitId}: default: {`);

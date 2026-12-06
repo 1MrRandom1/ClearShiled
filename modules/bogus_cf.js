@@ -36,6 +36,26 @@ function safeToClone(stmt) {
   return !/\w+\s*\(/.test(stmt) && !stmt.includes('->');
 }
 
+// Generate a realistic-looking but dead bit-computation compound statement.
+// Used when the real statement cannot be safely cloned (has calls / arrow ops).
+function genDeadCompute() {
+  const v  = '_d' + (rng() >>> 0).toString(16).slice(-4);
+  const k1 = (rng() >>> 0).toString(16).toUpperCase().padStart(4, '0');
+  const k2 = (rng() >>> 0).toString(16).toUpperCase().padStart(4, '0');
+  const sh = 1 + (rng() % 11);           // 1..11
+  const sr = 32 - sh;
+  switch (rng() % 4) {
+    case 0: // rotate + XOR
+      return `{ volatile unsigned ${v} = 0x${k1}U; ${v} = (${v} << ${sh}) | (${v} >> ${sr}); ${v} ^= 0x${k2}U; (void)${v}; }`;
+    case 1: // multiply-xorshift (hash-like)
+      return `{ volatile unsigned ${v} = 0x${k1}U * 2654435761U; ${v} ^= ${v} >> ${sh}; ${v} += 0x${k2}U; (void)${v}; }`;
+    case 2: // ADD + complement + shift
+      return `{ volatile unsigned ${v} = 0x${k1}U; ${v} += ~${v} ^ 0x${k2}U; ${v} >>= ${sh}; (void)${v}; }`;
+    default: // XOR chain
+      return `{ volatile unsigned ${v} = 0x${k1}U ^ 0x${k2}U; ${v} ^= (${v} << ${sh}) + 0x${k2}U; (void)${v}; }`;
+  }
+}
+
 // Build a diverse always-true guard block. 25% of guards use two volatile
 // variables (TRUE_PREDS_2V); the rest draw from TRUE_PREDS.
 // This eliminates the uniform `v|~v` fingerprint that pattern-based
@@ -94,7 +114,7 @@ function injectBCF(body, density = 0.25) {
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
     if (eligible && (rng() / 0x100000000) < density) {
-      const deadStmt = safeToClone(trimmed) ? perturbConsts(trimmed) : '(void)0;';
+      const deadStmt = safeToClone(trimmed) ? perturbConsts(trimmed) : genDeadCompute();
       out.push(...buildGuard(indent, trimmed, deadStmt));
       injected++;
     } else {

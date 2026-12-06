@@ -96,6 +96,25 @@ function emit(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     lines.push(`      }`);
   }
 
+  // Inject 1-2 unreachable fake case blocks. Their IDs are random values never
+  // assigned to the state variable, so they are dead code — but static CFG
+  // analysis tools that build from the switch see them as valid paths.
+  const fakeCount = 1 + (rng() % 2);
+  for (let _f = 0; _f < fakeCount; _f++) {
+    const fakeId = newStateId(rng);
+    const fv  = '_fk' + (rng() >>> 0).toString(16).slice(-4);
+    const fv2 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    const fv3 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    const target = blocks.length > 0 ? blocks[rng() % blocks.length].id : exitId;
+    lines.push(`      case ${fakeId}: {`);
+    lines.push(`        volatile unsigned ${fv} = 0x${fv2}U;`);
+    lines.push(`        ${fv} ^= (${fv} << 3) | (${fv} >> 29);`);
+    lines.push(`        ${fv} += 0x${fv3}U;`);
+    lines.push(`        (void)${fv};`);
+    lines.push(`        { ${splitTransition(target)} break; }`);
+    lines.push(`      }`);
+  }
+
   lines.push(`      case ${exitId}: default: {`);
   if (isVoid) {
     lines.push(`        return;`);
