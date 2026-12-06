@@ -100,8 +100,15 @@ function encodeConstants(src, density = 0.65) {
         if (openBracks > closeBracks) return m;
 
         const val = m.startsWith('0x') ? parseInt(m, 16) : parseInt(m, 10);
-        if (val <= 1 || val > 0xFFFFFFFF)    return m;  // skip 0, 1, >32-bit
+        if (val > 0xFFFFFFFF)                return m;  // skip >32-bit values
         if ((rng() / 0x100000000) > density) return m;  // probabilistic
+        // 0 and 1 are only encoded via 3-way XOR (strategy 3) to avoid trivial expressions
+        if (val <= 1) {
+          count++;
+          const A = rng() >>> 0, B = rng() >>> 0;
+          const C = (val ^ A ^ B) >>> 0;
+          return `(0x${A.toString(16).toUpperCase()}U ^ 0x${B.toString(16).toUpperCase()}U ^ 0x${C.toString(16).toUpperCase()}U)`;
+        }
 
         count++;
         return encodeOne(val);
