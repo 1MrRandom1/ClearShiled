@@ -30,6 +30,7 @@ function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
 
   const svA    = '_sva' + (rng() >>> 0).toString(16).slice(-3);
   const svB    = '_svb' + (rng() >>> 0).toString(16).slice(-3);
+  const svMsk  = '_smk' + (rng() >>> 0).toString(16).slice(-4);
   const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
   const MASK   = '0xFFFFFFFFU';
 
@@ -37,8 +38,8 @@ function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     const aVal = rng() >>> 0;
     const bVal = ((parseId(id) - aVal) >>> 0);
     return {
-      aDecl: `  unsigned int ${svA} = 0x${aVal.toString(16).toUpperCase()}U;`,
-      bDecl: `  unsigned int ${svB} = 0x${bVal.toString(16).toUpperCase()}U;`,
+      aDecl: `  unsigned int ${svA} = (0x${aVal.toString(16).toUpperCase()}U ^ ${svMsk});`,
+      bDecl: `  unsigned int ${svB} = (0x${bVal.toString(16).toUpperCase()}U ^ ${svMsk});`,
       read:  `((${svA} + ${svB}) & ${MASK})`,
     };
   }
@@ -46,8 +47,8 @@ function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   function splitTransition(id) {
     const aVal = rng() >>> 0;
     const bVal = ((parseId(id) - aVal) >>> 0);
-    return `${svA} = 0x${aVal.toString(16).toUpperCase()}U; ` +
-           `${svB} = 0x${bVal.toString(16).toUpperCase()}U;`;
+    return `${svA} = (0x${aVal.toString(16).toUpperCase()}U ^ ${svMsk}); ` +
+           `${svB} = (0x${bVal.toString(16).toUpperCase()}U ^ ${svMsk});`;
   }
 
   const { aDecl, bDecl, read } = splitInit(entryId);
@@ -56,6 +57,7 @@ function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   if (hoistedDecls && hoistedDecls.length > 0) {
     for (const d of hoistedDecls) lines.push(`  ${d}`);
   }
+  lines.push(`  volatile unsigned ${svMsk} = 0U;`);
   lines.push(aDecl);
   lines.push(bDecl);
   if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
@@ -94,6 +96,7 @@ function emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls) {
 
   const svLo   = '_slo' + (rng() >>> 0).toString(16).slice(-3);
   const svHi   = '_shi' + (rng() >>> 0).toString(16).slice(-3);
+  const svMsk  = '_smk' + (rng() >>> 0).toString(16).slice(-4);
   const svCur  = '_sc'  + (rng() >>> 0).toString(16).slice(-4);
   const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
 
@@ -101,16 +104,16 @@ function emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     const loVal = rng() >>> 0;
     const hiVal = (loVal ^ parseId(id)) >>> 0;
     return {
-      loDecl: `  unsigned int ${svLo} = 0x${loVal.toString(16).toUpperCase()}U;`,
-      hiDecl: `  unsigned int ${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`,
+      loDecl: `  unsigned int ${svLo} = 0x${loVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
+      hiDecl: `  unsigned int ${svHi} = 0x${hiVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
     };
   }
 
   function splitTransition(id) {
     const loVal = rng() >>> 0;
     const hiVal = (loVal ^ parseId(id)) >>> 0;
-    return `${svLo} = 0x${loVal.toString(16).toUpperCase()}U; ` +
-           `${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`;
+    return `${svLo} = 0x${loVal.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
+           `${svHi} = 0x${hiVal.toString(16).toUpperCase()}U ^ ${svMsk};`;
   }
 
   const { loDecl, hiDecl } = splitInit(entryId);
@@ -119,6 +122,7 @@ function emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   if (hoistedDecls && hoistedDecls.length > 0) {
     for (const d of hoistedDecls) lines.push(`  ${d}`);
   }
+  lines.push(`  volatile unsigned ${svMsk} = 0U;`);
   lines.push(loDecl);
   lines.push(hiDecl);
   if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
@@ -161,6 +165,7 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   const svA    = '_sta' + (rng() >>> 0).toString(16).slice(-3);
   const svB    = '_stb' + (rng() >>> 0).toString(16).slice(-3);
   const svC    = '_stc' + (rng() >>> 0).toString(16).slice(-3);
+  const svMsk  = '_smk' + (rng() >>> 0).toString(16).slice(-4);
   const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
 
   function tripleInit(id) {
@@ -168,8 +173,8 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     const bVal = rng() >>> 0;
     const cVal = (parseId(id) ^ aVal ^ bVal) >>> 0;
     return {
-      aDecl: `  unsigned int ${svA} = 0x${aVal.toString(16).toUpperCase()}U;`,
-      bDecl: `  unsigned int ${svB} = 0x${bVal.toString(16).toUpperCase()}U;`,
+      aDecl: `  unsigned int ${svA} = 0x${aVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
+      bDecl: `  unsigned int ${svB} = 0x${bVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
       cDecl: `  unsigned int ${svC} = 0x${cVal.toString(16).toUpperCase()}U;`,
       read:  `(${svA} ^ ${svB} ^ ${svC})`,
     };
@@ -179,8 +184,8 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     const aVal = rng() >>> 0;
     const bVal = rng() >>> 0;
     const cVal = (parseId(id) ^ aVal ^ bVal) >>> 0;
-    return `${svA} = 0x${aVal.toString(16).toUpperCase()}U; ` +
-           `${svB} = 0x${bVal.toString(16).toUpperCase()}U; ` +
+    return `${svA} = 0x${aVal.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
+           `${svB} = 0x${bVal.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
            `${svC} = 0x${cVal.toString(16).toUpperCase()}U;`;
   }
 
@@ -190,6 +195,7 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   if (hoistedDecls && hoistedDecls.length > 0) {
     for (const d of hoistedDecls) lines.push(`  ${d}`);
   }
+  lines.push(`  volatile unsigned ${svMsk} = 0U;`);
   lines.push(aDecl);
   lines.push(bDecl);
   lines.push(cDecl);

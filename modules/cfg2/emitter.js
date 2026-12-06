@@ -23,17 +23,20 @@ function emit(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   const isVoid = /\bvoid\b/.test(retType) && !/\*/.test(retType);
 
   // Split state uses two 32-bit values whose XOR is the real state.
+  // A volatile mask (always 0 at runtime) is XOR-ed into every state constant
+  // so symbolic-execution tools see volatile-dependent values and cannot
+  // constant-fold the state machine transitions.
   const svLo   = '_svlo' + (rng() >>> 0).toString(16).slice(-3);
   const svHi   = '_svhi' + (rng() >>> 0).toString(16).slice(-3);
+  const svMsk  = '_smk'  + (rng() >>> 0).toString(16).slice(-4);
   const rvName = '_rv'   + (rng() >>> 0).toString(16).slice(-4);
 
   function splitInit(id) {
-    // Pick a random 32-bit lo; derive hi so lo ^ hi == id
     const loVal = rng() >>> 0;
     const hiVal = (loVal ^ parseId(id)) >>> 0;
     return {
-      loDecl: `  unsigned int ${svLo} = 0x${loVal.toString(16).toUpperCase()}U;`,
-      hiDecl: `  unsigned int ${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`,
+      loDecl: `  unsigned int ${svLo} = 0x${loVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
+      hiDecl: `  unsigned int ${svHi} = 0x${hiVal.toString(16).toUpperCase()}U ^ ${svMsk};`,
       read:   `(${svLo} ^ ${svHi})`,
     };
   }
@@ -41,8 +44,8 @@ function emit(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   function splitTransition(id) {
     const loVal = rng() >>> 0;
     const hiVal = (loVal ^ parseId(id)) >>> 0;
-    return `${svLo} = 0x${loVal.toString(16).toUpperCase()}U; ` +
-           `${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`;
+    return `${svLo} = 0x${loVal.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
+           `${svHi} = 0x${hiVal.toString(16).toUpperCase()}U ^ ${svMsk};`;
   }
 
   const { loDecl, hiDecl, read } = splitInit(entryId);
@@ -54,6 +57,7 @@ function emit(blocks, entryId, exitId, retType, rng, hoistedDecls) {
     for (const d of hoistedDecls) lines.push(`  ${d}`);
   }
 
+  lines.push(`  volatile unsigned ${svMsk} = 0U;`);
   lines.push(loDecl);
   lines.push(hiDecl);
 

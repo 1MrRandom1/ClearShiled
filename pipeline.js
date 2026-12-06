@@ -36,7 +36,7 @@ const { xorStrings2 }        = require('./modules/strenc2/index');
 const { splitVariables }     = require('./modules/var_split');
 const { renameSymbols }      = require('./modules/rename');
 const { genJunkFunctions }   = require('./modules/junk');
-const { genAntiDebugHeader } = require('./modules/antidebug');
+const { genAntiDebugHeader, genRuntimeAntiDebug } = require('./modules/antidebug');
 const { injectOpaques }      = require('./modules/opaque');
 const { injectBCF }          = require('./modules/bogus_cf');
 const { encodeConstants }    = require('./modules/const_encode');
@@ -114,7 +114,8 @@ function run(src, userOpts = {}, level = 2) {
                `${new Date().toISOString().slice(0,10)}] */\n`;
   if (opts.adbg) {
     header += genAntiDebugHeader();
-    techniques.push('Anti-debug / anti-optimizer markers');
+    if (level >= 3) header += genRuntimeAntiDebug();
+    techniques.push('Anti-debug / anti-optimizer markers' + (level >= 3 ? ' + runtime checks' : ''));
   } else skipped.push('Anti-debug markers');
 
   // ── 3. Junk functions ───────────────────────────────────────────────────────
