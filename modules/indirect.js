@@ -105,13 +105,15 @@ function indirectCallsSimple(src, includeStdlib = false) {
       const isKw   = /^(if|while|for|switch|return|sizeof)$/.test(name);
       const isType = /^(int|char|void|long|unsigned|float|double|short|struct)$/.test(name);
       const isStdl = TARGETS.has(name);
-      const isObf  = /^_[0-9a-f]{8}$/.test(name);
+      const isObf  = /^_[0-9a-fOl]{8}$/.test(name);  // hex or lookalike names
 
       const shouldWrap = !isKw && !isType && !isObf && (!isStdl || includeStdlib);
       if (shouldWrap) {
         const fp = rs();
-        out.push(`${indent}__typeof__(&${name}) ${fp} = &${name};`);
-        out.push(`${indent}${prefix}${fp}${callArgs};`);
+        // volatile qualifier forces the compiler to load the pointer from memory
+        // at every call site, defeating constant-propagation of call targets.
+        out.push(`${indent}volatile __typeof__(&${name}) ${fp} = &${name};`);
+        out.push(`${indent}${prefix}(*(__typeof__(&${name}))${fp})${callArgs};`);
         count++;
         continue;
       }
