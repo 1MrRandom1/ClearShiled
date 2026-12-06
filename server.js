@@ -7,6 +7,7 @@ const fs      = require('fs');
 
 const { run }                   = require('./pipeline');
 const { tryCompile, buildBinary, gccAvailable } = require('./compiler');
+const { runBenchmark, reportToHtml } = require('./modules/benchmark');
 
 const app    = express();
 const PORT   = process.env.PORT || 3000;
@@ -114,6 +115,28 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 
     res.json({ filename: req.file.originalname, ...result });
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── POST /api/benchmark ───────────────────────────────────────────────────────
+// Body: { code: string, label?: string }
+// Returns: JSON benchmark report
+app.post('/api/benchmark', async (req, res) => {
+  const { code, label = 'source.c' } = req.body;
+  if (!code || typeof code !== 'string') {
+    return res.status(400).json({ error: 'Missing or invalid "code" field' });
+  }
+  if (code.length > 500_000) {
+    return res.status(413).json({ error: 'Code too large (max 500KB)' });
+  }
+  try {
+    const report = await runBenchmark(code, { label });
+    // Also return HTML string in report for frontend display
+    report.html = reportToHtml(report);
+    res.json(report);
+  } catch (err) {
+    console.error('Benchmark error:', err);
     res.status(500).json({ error: err.message });
   }
 });

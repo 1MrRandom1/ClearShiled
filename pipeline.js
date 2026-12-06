@@ -1,60 +1,91 @@
 'use strict';
 // ── OBFUSCATION PIPELINE ─────────────────────────────────────────────────────
-// Pipeline order matters:
-//   1.  Strip comments
+// ClearShield 2.2  (backwards-compatible API)
+//
+// Pipeline order:
+//   1.  Strip comments / parse annotations
 //   2.  Anti-debug header
 //   3.  Junk functions
-//   4.  XOR string encryption  (new — stronger than stack strings)
-//   5.  Stack strings           (GCC compound expr fallback / complement)
-//   6.  Opaque predicates       (BEFORE CFG — injected into plain stmts, not case labels)
-//   7.  CFG flattening          (flattens the already-opaque-modified body)
-//   8.  Bogus Control Flow      (new — convincing dead branches inside case blocks)
-//   9.  Indirect calls          (new — function pointer substitution)
-//  10.  Variable splitting
-//  11.  MBA transforms
-//  12.  Constant encoding       (new — XOR-splits integer literals)
-//  13.  Symbol renaming
-//  14.  Whitespace compact      (MAX level only)
+//   4.  XOR/multi-layer string encryption  (strenc2, degree=1/2/3)
+//   5.  Stack strings           (complement when XOR disabled)
+//   5b. Variable splitting      (BEFORE CFG)
+//   6.  Opaque predicates       (BEFORE CFG)
+//   7.  CFG flattening          (strategies A/B/C/D + block splitting in 2.2)
+//   8.  Bogus Control Flow
+//   9.  Indirect calls
+//  10.  MBA transforms          (registry-based multi-variant in 2.2)
+//  11.  Constant encoding
+//  12.  Symbol renaming
+//  13.  Whitespace compact      (MAX only)
+//
+// 2.2 additions over 2.1:
+//   opts.cfgStrategy      — 'D' added (triple XOR split)
+//   opts.splitBlocks      — true(default)/false — block splitting for denser CFG
+//   opts.maxStmtsPerBlock — int (default 3)
+//   opts.functionPolicies — now also supports 'strong' and 'critical' profiles
+//   source annotations    — // @cs:<policy> before a function definition
+//   meta.cfgMetrics       — per-function { originalBlocks, blocks, edges, cyclomatic }
 // ────────────────────────────────────────────────────────────────────────────
 
-const { reseed, stripComments, findFunctions } = require('./modules/utils');
-const { flattenCFG }         = require('./modules/cfg_flatten');
-const { applyMBA }           = require('./modules/mba');
+const { reseed, seedWith, stripComments, findFunctions } = require('./modules/utils');
+const { flattenCFG }         = require('./modules/cfg2/index');
+const { applyMBA }           = require('./modules/mba2/index');
+const { resetVariantIdx }    = require('./modules/mba2/identities');
 const { stackifyStrings }    = require('./modules/stack_strings');
-const { xorStrings }         = require('./modules/xor_strings');
 const { xorStrings2 }        = require('./modules/strenc2/index');
 const { splitVariables }     = require('./modules/var_split');
 const { renameSymbols }      = require('./modules/rename');
-const { genJunkFunctions, injectBogusParams } = require('./modules/junk');
+const { genJunkFunctions }   = require('./modules/junk');
 const { genAntiDebugHeader } = require('./modules/antidebug');
 const { injectOpaques }      = require('./modules/opaque');
 const { injectBCF }          = require('./modules/bogus_cf');
 const { encodeConstants }    = require('./modules/const_encode');
 const { indirectCalls }      = require('./modules/indirect');
+const { resolvePolicy, extractAnnotations } = require('./modules/policy');
 
 const DEFAULT_OPTS = {
-  cfg:        true,
-  mba:        true,
-  mba_degree: 2,        // degree-2 by default — resists Syntia at degree 3+
-  stk:        true,
-  xor:        true,     // XOR string encryption
-  vsplit:     true,
-  rename:     true,
-  junk:       true,
-  param:      false,    // disabled: modifies definitions but not call sites
-  adbg:       true,
-  opaque:     true,     // opaque predicates
-  bcf:        true,     // bogus control flow — convincing dead branches
-  indirect:   true,     // indirect calls
-  constenc:   true,     // constant encoding — XOR-split integer literals
+  cfg:              true,
+  mba:              true,
+  mba_degree:       2,
+  stk:              true,
+  xor:              true,
+  vsplit:           true,
+  rename:           true,
+  junk:             true,
+  param:            false,
+  adbg:             true,
+  opaque:           true,
+  bcf:              true,
+  indirect:         true,
+  constenc:         true,
+  cfgStrategy:      'auto',  // 2.1: A|B|C|auto; 2.2 adds D
+  strDegree:        null,    // 2.1: null=level-derived, 1/2/3=explicit
+  functionPolicies: null,    // 2.1: per-function overrides
+  seed:             null,    // 2.1: deterministic seed
+  diversify:        false,   // 2.1: re-randomize even when seed is set
+  splitBlocks:      true,    // 2.2: post-build block splitting
+  maxStmtsPerBlock: 3,       // 2.2: max stmts per block before splitting
 };
 
 function run(src, userOpts = {}, level = 2) {
-  reseed();
-
   const opts = { ...DEFAULT_OPTS, ...userOpts };
+
+  // ── Seeding ─────────────────────────────────────────────────────────────────
+  let buildSeed;
+  if (opts.seed !== null && opts.seed !== undefined && !opts.diversify) {
+    seedWith(opts.seed);
+    buildSeed = opts.seed;
+  } else {
+    reseed();
+    buildSeed = null;
+  }
+  resetVariantIdx();
+
+  // ── 2.2: Extract annotations before stripping comments ──────────────────────
+  const annotations = extractAnnotations(src);
+
+  // ── Level presets ────────────────────────────────────────────────────────────
   if (level === 1) {
-    // Fast: strings + rename only
     opts.cfg = false; opts.mba = false; opts.vsplit = false;
     opts.junk = false; opts.param = false; opts.adbg = false;
     opts.opaque = false; opts.bcf = false; opts.indirect = false;
@@ -62,49 +93,57 @@ function run(src, userOpts = {}, level = 2) {
     opts.mba_degree = 1;
   }
   if (level >= 3) {
-    opts.mba_degree = 4;  // degree-4 defeats Syntia and most neural-net simplifiers
+    opts.mba_degree = 4;
   }
 
-  const techniques = [], skipped = [];
-  const stats = { blocks: 0, mbaOps: 0, strings: 0, vsplit: 0, renamed: 0, opaques: 0, bcf: 0, indirect: 0, constEnc: 0 };
-  let strPreamble = '';  // decode fn defs — injected just before rename
+  const techniques   = [], skipped = [];
+  const perFunction  = {};
+  const cfgMetrics   = {};  // 2.2: per-function CFG metrics
+  const stats = {
+    blocks: 0, mbaOps: 0, strings: 0, vsplit: 0,
+    renamed: 0, opaques: 0, bcf: 0, indirect: 0, constEnc: 0,
+    cfgStrategies: { A: 0, B: 0, C: 0, D: 0 },
+  };
+  let strPreamble = '';
 
-  // ── 1. Strip comments ───────────────────────────────────────────────────
+  // ── 1. Strip comments ───────────────────────────────────────────────────────
   let result = stripComments(src);
 
-  // ── 2. Anti-debug header ────────────────────────────────────────────────
-  let header = `/* [OBF v3 | CFG+MBA+XOR+Opaque | ${new Date().toISOString().slice(0,10)}] */\n`;
+  // ── 2. Anti-debug header ────────────────────────────────────────────────────
+  let header = `/* [ClearShield 2.2 | CFG-${opts.cfgStrategy} | ` +
+               `${new Date().toISOString().slice(0,10)}] */\n`;
   if (opts.adbg) {
     header += genAntiDebugHeader();
     techniques.push('Anti-debug / anti-optimizer markers');
   } else skipped.push('Anti-debug markers');
 
-  // ── 3. Junk functions ───────────────────────────────────────────────────
+  // ── 3. Junk functions ───────────────────────────────────────────────────────
   if (opts.junk) {
     header += genJunkFunctions(level >= 3 ? 8 : 4);
     techniques.push('Junk function injection');
   } else skipped.push('Junk functions');
 
-  // ── 4. XOR string encryption (strenc2 — covers format strings too) ──────────
+  // ── 4. String encryption ────────────────────────────────────────────────────
   if (opts.xor) {
-    const deg = level >= 3 ? 2 : 1;  // rolling key at MAX
+    const deg = opts.strDegree !== null && opts.strDegree !== undefined
+      ? opts.strDegree
+      : (level >= 3 ? 2 : 1);
     const { result: r, preamble, count } = xorStrings2(result, deg);
     result = r;
-    strPreamble = preamble;  // saved — injected just before rename so names stay consistent
+    strPreamble = preamble;
     stats.strings += count;
-    techniques.push(`XOR string encryption — ${count} strings (incl. format strings), key-degree ${deg}`);
-  } else skipped.push('XOR string encryption');
+    const schemeNames = { 1: 'XOR', 2: 'XOR+additive-roll', 3: 'XOR+two-layer' };
+    techniques.push(`String encryption — ${count} strings, scheme: ${schemeNames[deg] || deg} (degree ${deg})`);
+  } else skipped.push('String encryption');
 
-  // ── 5. Stack strings (complement — catches strings XOR skipped) ─────────
+  // ── 5. Stack strings ────────────────────────────────────────────────────────
   if (opts.stk && !opts.xor) {
-    // Only run if XOR is off — they both process string literals
     const { result: r, count } = stackifyStrings(result);
     result = r; stats.strings += count;
     techniques.push(`Stack string building — ${count} strings`);
   } else if (!opts.xor) skipped.push('Stack string building');
 
-  // ── 5b. Variable splitting (BEFORE CFG/opaque — CFG hoists declarations,
-  //        leaving no int x=literal; patterns for vsplit to match) ──────────
+  // ── 5b. Variable splitting ───────────────────────────────────────────────────
   if (opts.vsplit) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
@@ -116,91 +155,121 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Variable splitting (no simple int literals found)');
   } else skipped.push('Variable splitting');
 
-  // ── 6. Opaque predicates (BEFORE CFG — become part of basic blocks) ────────
+  // ── 6. Opaque predicates ─────────────────────────────────────────────────────
   if (opts.opaque) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       try {
+        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
+        if (!fnOpts.opaque) return;
         const density = level >= 3 ? 0.5 : 0.3;
         const { result: r, injected } = injectOpaques(fn.body, density);
         stats.opaques += injected;
+        if (!perFunction[fn.name]) perFunction[fn.name] = {};
+        perFunction[fn.name].opaques = injected;
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
-      } catch (e) { /* skip */ }
+      } catch (_) {}
     });
     if (stats.opaques > 0)
-      techniques.push(`Opaque predicates — ${stats.opaques} injected (Collberg 1997, defeats deflat)`);
-    else skipped.push('Opaque predicates (no eligible statements found)');
+      techniques.push(`Opaque predicates — ${stats.opaques}`);
+    else skipped.push('Opaque predicates (no eligible statements)');
   } else skipped.push('Opaque predicates');
 
-  // ── 7. CFG flattening ───────────────────────────────────────────────────
+  // ── 7. CFG flattening ────────────────────────────────────────────────────────
   if (opts.cfg) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       if (fn.name === 'main' && level < 3) return;
       try {
+        const { level: fnLevel, opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
+        if (!fnOpts.cfg) return;
         const retType = fn.sig.split(fn.name)[0];
-        const flat = flattenCFG(fn.body, retType);
+        const flat = flattenCFG(fn.body, retType, {
+          cfgStrategy:      opts.cfgStrategy,
+          splitBlocks:      opts.splitBlocks,
+          maxStmtsPerBlock: opts.maxStmtsPerBlock,
+        });
         if (!flat) return;
         stats.blocks += flat.blockCount;
+        if (flat.strategy && stats.cfgStrategies[flat.strategy] !== undefined)
+          stats.cfgStrategies[flat.strategy]++;
+        if (!perFunction[fn.name]) perFunction[fn.name] = {};
+        perFunction[fn.name].cfgBlocks         = flat.blockCount;
+        perFunction[fn.name].cfgStrategy       = flat.strategy || 'A';
+        perFunction[fn.name].cfgOriginalBlocks = flat.originalBlockCount;
+        perFunction[fn.name].cfgEdges          = flat.edgeCount;
+        perFunction[fn.name].cfgCyclomatic     = flat.cyclomaticComplexity;
+        cfgMetrics[fn.name] = {
+          originalBlocks:      flat.originalBlockCount,
+          blocks:              flat.blockCount,
+          edges:               flat.edgeCount,
+          cyclomaticComplexity: flat.cyclomaticComplexity,
+          strategy:            flat.strategy,
+        };
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + flat.code + '\n}\n' + result.slice(fn.end + 1);
-      } catch (e) { /* skip unparseable */ }
+      } catch (_) {}
     });
-    techniques.push(`CFG flattening — ${stats.blocks} basic blocks, hash-based state IDs`);
+    const strategyStr = Object.entries(stats.cfgStrategies)
+      .filter(([,v]) => v > 0).map(([k,v]) => `${k}×${v}`).join('+') || 'none';
+    techniques.push(`CFG flattening — ${stats.blocks} blocks, strategies: ${strategyStr}`);
   } else skipped.push('CFG flattening');
 
-  // ── 8. Bogus Control Flow ───────────────────────────────────────────────────
+  // ── 8. Bogus Control Flow ────────────────────────────────────────────────────
   if (opts.bcf) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       try {
+        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
+        if (!fnOpts.bcf) return;
         const density = level >= 3 ? 0.35 : 0.2;
         const { result: r, injected } = injectBCF(fn.body, density);
         stats.bcf += injected;
+        if (!perFunction[fn.name]) perFunction[fn.name] = {};
+        perFunction[fn.name].bcf = injected;
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
-      } catch (e) { /* skip */ }
+      } catch (_) {}
     });
     if (stats.bcf > 0)
-      techniques.push(`Bogus control flow — ${stats.bcf} convincing dead branches (Junod/OLLVM 2015)`);
+      techniques.push(`Bogus control flow — ${stats.bcf} dead branches`);
     else skipped.push('Bogus control flow (no eligible statements)');
   } else skipped.push('Bogus control flow');
 
-  // ── 9. Indirect calls ────────────────────────────────────────────────────
+  // ── 9. Indirect calls ────────────────────────────────────────────────────────
   if (opts.indirect) {
     const { result: r, count } = indirectCalls(result);
     result = r; stats.indirect = count;
     if (count > 0)
-      techniques.push(`Indirect call substitution — ${count} calls via __typeof__ ptrs (breaks call graph)`);
-    else skipped.push('Indirect calls (no user-defined calls found)');
+      techniques.push(`Indirect calls — ${count} calls via function pointers`);
+    else skipped.push('Indirect calls (no eligible calls)');
   } else skipped.push('Indirect calls');
 
-  // ── 10. MBA transforms ──────────────────────────────────────────────────
+  // ── 10. MBA transforms ───────────────────────────────────────────────────────
   if (opts.mba) {
     const deg = opts.mba_degree || 2;
     const { result: r, opsCount } = applyMBA(result, deg);
     result = r; stats.mbaOps = opsCount;
-    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg} (Zhou et al. 2007)`);
+    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg}, registry-based identities`);
   } else skipped.push('MBA transforms');
 
-  // ── 11. Constant encoding ───────────────────────────────────────────────
+  // ── 11. Constant encoding ─────────────────────────────────────────────────────
   if (opts.constenc) {
     const { result: r, count } = encodeConstants(result);
     result = r; stats.constEnc = count;
     if (count > 0)
-      techniques.push(`Constant encoding — ${count} literals XOR-split (Collberg 1997)`);
-    else skipped.push('Constant encoding (no eligible literals found)');
+      techniques.push(`Constant encoding — ${count} literals XOR-split`);
+    else skipped.push('Constant encoding (no eligible literals)');
   } else skipped.push('Constant encoding');
 
-  // Inject decode function preamble before rename so defs + call sites are renamed together.
   if (strPreamble) result = strPreamble + result;
 
-  // ── 12. Symbol renaming ─────────────────────────────────────────────────
+  // ── 12. Symbol renaming ───────────────────────────────────────────────────────
   if (opts.rename) {
     const { src: renamed, count } = renameSymbols(result);
     result = renamed; stats.renamed = count;
     techniques.push(`Symbol renaming — ${count} identifiers`);
   } else skipped.push('Symbol renaming');
 
-  // ── 13. Whitespace compact (MAX only) ───────────────────────────────────
+  // ── 13. Whitespace compact ────────────────────────────────────────────────────
   if (level >= 3) {
     result = result.split('\n').map(l => l.trimEnd()).filter(l => l.trim() !== '').join('\n');
   }
@@ -230,7 +299,12 @@ function run(src, userOpts = {}, level = 2) {
       obfuscatedSize:  finalCode.length,
       sizeIncreasePct: Math.round((finalCode.length / src.length - 1) * 100),
       level,
-      timestamp: new Date().toISOString(),
+      timestamp:   new Date().toISOString(),
+      buildSeed,
+      perFunction,
+      cfgMetrics,
+      annotations,
+      version: '2.2',
     }
   };
 }

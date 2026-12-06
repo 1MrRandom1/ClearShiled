@@ -15,17 +15,40 @@
 // References: Zhou, Main, Gu, Johnson 2007 "Information Hiding in Software
 // with Mixed Boolean-Arithmetic Transforms"
 
+// ClearShield 2.2: identities sourced from registry.js for extensibility.
+// Each entry in the array is an equivalent identity; one is chosen at random
+// per substitution site via mbaSub() (which picks based on the caller's rng).
+//
+// Mathematical basis (all correct over Z/2^n for two's-complement integers):
+//   a + b  = (a^b) + (a&b)*2            [Zhou 2007 eq.1]
+//          = (a|b) + (a&b)              [union+intersection = sum for disjoint bits → general]
+//          = ~(~a - b)                  [negation of complement subtraction]
+//   a - b  = (a^~b) + (a&~b)*2 + 1     [complement of b then add]
+//          = ~(~a + b)                  [de Morgan on negation]
+//   a ^ b  = (a+b) - (a&b)*2           [XOR via arithmetic]
+//          = (a|b) - (a&b)             [set-theoretic: union minus intersection]
+//   a & b  = (a+b) - (a|b)             [arithmetic and union]
+//          = ~(~a | ~b)                [de Morgan]
+//   a | b  = (a^b) + (a&b)             [standard identity]
+//          = ~(~a & ~b)                [de Morgan]
+//
+// All intermediate arithmetic uses unsigned casts (C11 §6.2.5p9: unsigned wraps → no UB).
+// Final (int) cast converts the bit pattern back to signed on two's-complement platforms.
+
+// Source variants from registry for extensibility
+const { getVariants } = require('./registry');
+
+// Build _VARIANTS lazily from registry (supports dynamic registration)
+function _getVariants(op) { return getVariants(op); }
+
+// _variantIdx is incremented by mbaSub to pick different variants at each call site.
+let _variantIdx = 0;
+
 function mbaSub(op, a, b) {
-  switch (op) {
-    // Unsigned casts prevent signed-overflow UB; (int) cast restores the signed type.
-    case '+': return `(int)((unsigned)(${a}) ^ (unsigned)(${b})) + (int)(2u * ((unsigned)(${a}) & (unsigned)(${b})))`;
-    case '-': return `(int)((unsigned)(${a}) ^ ~(unsigned)(${b})) + (int)(2u * ((unsigned)(${a}) & ~(unsigned)(${b}))) + 1`;
-    // | identity: addends (a^b) and (a&b) have disjoint bits so their sum never overflows.
-    case '|': return `((${a}) ^ (${b})) + ((${a}) & (${b}))`;
-    case '^': return `(int)((unsigned)(${a}) + (unsigned)(${b})) - (int)(2u * ((unsigned)(${a}) & (unsigned)(${b})))`;
-    case '&': return `(int)((unsigned)(${a}) + (unsigned)(${b})) - (int)((unsigned)(${a}) | (unsigned)(${b}))`;
-    default:  return null;
-  }
+  const variants = _getVariants(op);
+  if (!variants || variants.length === 0) return null;
+  _variantIdx++;
+  return variants[_variantIdx % variants.length](a, b);
 }
 
 // Shift obfuscation: replace x<<n with an equivalent multiply by a constant.
@@ -46,4 +69,8 @@ function shiftSub(op, a, bText) {
 
 const SUPPORTED_OPS = new Set(['+', '-', '|', '^', '&', '<<', '>>']);
 
-module.exports = { mbaSub, shiftSub, SUPPORTED_OPS };
+// Reset variant counter — called by pipeline at the start of each run so that
+// deterministic seeds produce consistent output.
+function resetVariantIdx() { _variantIdx = 0; }
+
+module.exports = { mbaSub, shiftSub, SUPPORTED_OPS, resetVariantIdx };

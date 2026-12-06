@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
-  <title>ClearShield — Code protection workspace</title>
+  <title>ClearShield 2.2 — Code protection workspace</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -30,7 +30,7 @@
 
       <main id="overview" class="content">
         <section class="page-heading">
-          <div><div class="eyebrow">C SOURCE WORKSPACE</div><h1>Protect your code</h1><p>Transform a C source file and review the output before you use it.</p></div>
+          <div><div class="eyebrow">C SOURCE WORKSPACE</div><h1>Protect your code</h1><p>ClearShield 2.2 — Strategy D (triple XOR), block splitting, registry MBA, annotations, RE benchmark.</p></div>
           <div class="profile-pill"><span class="profile-spark">✦</span><span><b>Maximum profile</b><small>All available transformations on</small></span></div>
         </section>
 
@@ -59,10 +59,60 @@
                 <label class="setting-row"><span class="setting-icon">⌑</span><span class="setting-copy"><b>Bogus control flow</b><small>Add extra control-flow branches</small></span><span class="switch"><input id="opt-bcf" type="checkbox" checked><i></i></span></label>
                 <label class="setting-row"><span class="setting-icon">#</span><span class="setting-copy"><b>Constant encoding</b><small>Encode supported numeric constants</small></span><span class="switch"><input id="opt-constenc" type="checkbox" checked><i></i></span></label>
               </div>
+
+              <!-- ClearShield 2.1 advanced controls -->
+              <div class="settings-divider"><span>2.1 ADVANCED OPTIONS</span></div>
+              <div class="advanced-grid">
+                <div class="adv-row">
+                  <label for="opt-cfg-strategy"><b>CFG strategy</b><small>How the dispatcher is encoded per function</small></label>
+                  <select id="opt-cfg-strategy">
+                    <option value="auto">Auto — mixed (A+B+C+D per function)</option>
+                    <option value="A">A — XOR split + switch (classic)</option>
+                    <option value="B">B — ADD split + switch</option>
+                    <option value="C">C — XOR split + if-else chain</option>
+                    <option value="D">D — Triple XOR split + switch (2.2)</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="opt-str-degree"><b>String encoding scheme</b><small>Encoding layers applied to string literals</small></label>
+                  <select id="opt-str-degree">
+                    <option value="">Auto (level-derived)</option>
+                    <option value="1">1 — XOR only</option>
+                    <option value="2">2 — XOR + additive roll</option>
+                    <option value="3">3 — XOR + two-layer</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="opt-seed"><b>Build seed</b><small>Integer seed for reproducible builds (empty = random)</small></label>
+                  <input id="opt-seed" type="text" placeholder="e.g. 42 or leave empty" autocomplete="off">
+                </div>
+                <div class="adv-row full-row">
+                  <label for="opt-fn-policy"><b>Function policies</b><small>JSON: { "fnName": "critical"|"strong"|"standard"|"light"|"none" }</small></label>
+                  <input id="opt-fn-policy" type="text" placeholder='{ "debug_print": "none", "critical_fn": "critical" }' autocomplete="off">
+                </div>
+              </div>
+
+              <!-- ClearShield 2.2 advanced controls -->
+              <div class="settings-divider"><span>2.2 ADVANCED OPTIONS</span></div>
+              <div class="advanced-grid">
+                <div class="adv-row">
+                  <label for="opt-split-blocks"><b>Block splitting</b><small>Split CFG blocks for denser dispatch graph</small></label>
+                  <select id="opt-split-blocks">
+                    <option value="1">On (default)</option>
+                    <option value="0">Off</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="opt-max-stmts"><b>Max stmts per block</b><small>Split threshold (1–10, default 3)</small></label>
+                  <input id="opt-max-stmts" type="text" placeholder="3" autocomplete="off">
+                </div>
+              </div>
+
               <div class="settings-footnote"><span>ⓘ</span> Available transformations depend on the structure of your source. Review the actual counts after processing.</div>
             </section>
 
             <button class="button button-primary run-button" id="obf-btn" type="button"><span aria-hidden="true">✦</span> Protect code <span class="button-arrow" aria-hidden="true">→</span></button>
+            <button class="button run-button bench-run-button" id="bench-btn" type="button" style="background:linear-gradient(100deg,#4a9d7f,#357a63);margin-top:8px"><span aria-hidden="true">▤</span> Run RE Benchmark <span class="button-arrow" aria-hidden="true">→</span></button>
             <div id="status-bar" role="status" aria-live="polite"><span class="spinner" id="spinner"></span><span id="status-msg"></span></div>
           </div>
 
@@ -77,9 +127,20 @@
           <div class="section-header"><div><div class="eyebrow">OUTPUT</div><h2>Protection results</h2></div><span id="compile-result" class="compile-badge neutral">Waiting for code</span></div>
           <div class="results-grid">
             <section class="panel output-panel"><div class="output-toolbar"><div class="output-title"><span class="output-status"></span><b>Transformed C source</b><span id="output-meta" class="quiet"></span></div><div class="output-actions"><button class="button button-small" id="copy-btn" type="button" disabled>Copy</button><button class="button button-small" id="download-btn" type="button" disabled>Download .c</button><button class="button button-small button-build" id="binary-btn" type="button" disabled title="Build a Windows executable">Build .exe</button></div></div><textarea id="output-code" readonly spellcheck="false" aria-label="Protected C code" placeholder="Your transformed source will appear here."></textarea></section>
-            <aside class="panel summary-panel"><div class="summary-heading"><div><div class="eyebrow">RUN SUMMARY</div><h2>Transformation report</h2></div><span class="report-mark">▤</span></div><div class="strength-label"><span>Strength estimate <small>heuristic</small></span><b id="str-pct">—</b></div><div class="bar-track"><div class="bar-fill" id="str-bar"></div></div><p class="heuristic-note">An estimate only, not a security guarantee.</p><div id="stat-chips" class="stat-list"><span>Run protection to see technique counts.</span></div><div id="tech-list" class="techniques-list"></div><details class="compile-details" id="compile-details"><summary>Compiler details</summary><pre id="compile-message"></pre></details></aside>
+            <aside class="panel summary-panel"><div class="summary-heading"><div><div class="eyebrow">RUN SUMMARY</div><h2>Transformation report</h2></div><span class="report-mark">▤</span></div><div class="strength-label"><span>Strength estimate <small>heuristic</small></span><b id="str-pct">—</b></div><div class="bar-track"><div class="bar-fill" id="str-bar"></div></div><p class="heuristic-note">An estimate only, not a security guarantee.</p><div id="stat-chips" class="stat-list"><span>Run protection to see technique counts.</span></div><div id="tech-list" class="techniques-list"></div><div id="build-meta" class="build-meta" style="display:none"><span class="eyebrow">BUILD INFO</span><div id="build-seed-row"></div><div id="cfg-strategy-row"></div><div id="cfg-metrics-row" class="cfg-metrics-row" style="display:none"></div></div><details id="perfn-details" style="display:none" class="compile-details"><summary>Per-function details</summary><pre id="perfn-data"></pre></details><details class="compile-details" id="compile-details"><summary>Compiler details</summary><pre id="compile-message"></pre></details></aside>
           </div>
         </section>
+        <!-- 2.2 Benchmark results section -->
+        <section id="bench-results" class="results-section" style="display:none">
+          <div class="section-header"><div><div class="eyebrow">BENCHMARK</div><h2>Reverse-engineering benchmark</h2></div><span id="bench-status" class="compile-badge neutral">Not run</span></div>
+          <div id="bench-report-container" style="background:#fff;border:1px solid #e7eaf0;border-radius:11px;overflow:hidden">
+            <iframe id="bench-iframe" style="width:100%;border:0;min-height:400px" title="Benchmark report"></iframe>
+          </div>
+          <div id="bench-json-container" style="margin-top:10px">
+            <details class="compile-details"><summary>Raw JSON report</summary><pre id="bench-json" style="max-height:300px;overflow:auto;font-size:9px"></pre></details>
+          </div>
+        </section>
+
         <footer>Review and test transformed code before using it in a release.</footer>
       </main>
     </div>

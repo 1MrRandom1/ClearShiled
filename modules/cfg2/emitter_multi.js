@@ -1,0 +1,256 @@
+'use strict';
+// ClearShield 2.2 — Multi-strategy CFG emitter (extends 2.1 with Strategy D)
+//
+// Four dispatcher shapes to diversify the CFG pattern across functions:
+//
+//  A (2.0): XOR-split state + while/switch
+//     state = lo ^ hi; while(1) switch(lo^hi) { case X: ... }
+//
+//  B (2.1): ADD-split state + while/switch
+//     state = (a + b) & 0xFFFFFFFF; while(1) switch((a+b)&MASK) { ... }
+//
+//  C (2.1): XOR-split state + if-else chain (no switch)
+//     state = lo ^ hi; for(;;) { if(s==X){...} else if(s==Y){...} }
+//
+//  D (2.2): Triple XOR split + switch
+//     a ^ b ^ c = state; while(1) switch(a^b^c) { case X: ... }
+//     Harder to reverse: automated tools must track three interrelated variables.
+//
+// 'auto' chooses randomly per function from A/B/C/D.
+
+const { newStateId } = require('./builder');
+
+function parseId(id) {
+  return parseInt(id.replace(/^0x/, '').replace(/U$/, ''), 16) >>> 0;
+}
+
+// ── Strategy B: ADD split + switch ───────────────────────────────────────────
+function emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls) {
+  const isVoid = /\bvoid\b/.test(retType) && !/\*/.test(retType);
+
+  const svA    = '_sva' + (rng() >>> 0).toString(16).slice(-3);
+  const svB    = '_svb' + (rng() >>> 0).toString(16).slice(-3);
+  const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
+  const MASK   = '0xFFFFFFFFU';
+
+  function splitInit(id) {
+    const aVal = rng() >>> 0;
+    const bVal = ((parseId(id) - aVal) >>> 0);
+    return {
+      aDecl: `  unsigned int ${svA} = 0x${aVal.toString(16).toUpperCase()}U;`,
+      bDecl: `  unsigned int ${svB} = 0x${bVal.toString(16).toUpperCase()}U;`,
+      read:  `((${svA} + ${svB}) & ${MASK})`,
+    };
+  }
+
+  function splitTransition(id) {
+    const aVal = rng() >>> 0;
+    const bVal = ((parseId(id) - aVal) >>> 0);
+    return `${svA} = 0x${aVal.toString(16).toUpperCase()}U; ` +
+           `${svB} = 0x${bVal.toString(16).toUpperCase()}U;`;
+  }
+
+  const { aDecl, bDecl, read } = splitInit(entryId);
+  const lines = [];
+
+  if (hoistedDecls && hoistedDecls.length > 0) {
+    for (const d of hoistedDecls) lines.push(`  ${d}`);
+  }
+  lines.push(aDecl);
+  lines.push(bDecl);
+  if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
+
+  lines.push(`  while (1) {`);
+  lines.push(`    switch (${read}) {`);
+
+  for (const b of blocks) {
+    lines.push(`      case ${b.id}: {`);
+    for (const s of b.stmts) lines.push(`        ${s}`);
+    if (b.isRet) {
+      if (!isVoid) lines.push(`        ${rvName} = (${retType.trim()})(${b.retV !== '' ? b.retV : '0'});`);
+      lines.push(`        { ${splitTransition(exitId)} break; }`);
+    } else if (b.cond) {
+      lines.push(`        if (${b.cond}) { ${splitTransition(b.yes)} } else { ${splitTransition(b.no)} }`);
+      lines.push(`        break;`);
+    } else {
+      lines.push(`        { ${splitTransition(b.next || exitId)} break; }`);
+    }
+    lines.push(`      }`);
+  }
+
+  lines.push(`      case ${exitId}: default: {`);
+  if (isVoid) lines.push(`        return;`);
+  else        lines.push(`        return ${rvName};`);
+  lines.push(`      }`);
+  lines.push(`    }`);
+  lines.push(`  }`);
+
+  return lines.join('\n');
+}
+
+// ── Strategy C: XOR split + if-else chain (no switch) ────────────────────────
+function emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls) {
+  const isVoid = /\bvoid\b/.test(retType) && !/\*/.test(retType);
+
+  const svLo   = '_slo' + (rng() >>> 0).toString(16).slice(-3);
+  const svHi   = '_shi' + (rng() >>> 0).toString(16).slice(-3);
+  const svCur  = '_sc'  + (rng() >>> 0).toString(16).slice(-4);
+  const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
+
+  function splitInit(id) {
+    const loVal = rng() >>> 0;
+    const hiVal = (loVal ^ parseId(id)) >>> 0;
+    return {
+      loDecl: `  unsigned int ${svLo} = 0x${loVal.toString(16).toUpperCase()}U;`,
+      hiDecl: `  unsigned int ${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`,
+    };
+  }
+
+  function splitTransition(id) {
+    const loVal = rng() >>> 0;
+    const hiVal = (loVal ^ parseId(id)) >>> 0;
+    return `${svLo} = 0x${loVal.toString(16).toUpperCase()}U; ` +
+           `${svHi} = 0x${hiVal.toString(16).toUpperCase()}U;`;
+  }
+
+  const { loDecl, hiDecl } = splitInit(entryId);
+  const lines = [];
+
+  if (hoistedDecls && hoistedDecls.length > 0) {
+    for (const d of hoistedDecls) lines.push(`  ${d}`);
+  }
+  lines.push(loDecl);
+  lines.push(hiDecl);
+  if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
+
+  lines.push(`  for (;;) {`);
+  lines.push(`    unsigned int ${svCur} = (${svLo} ^ ${svHi});`);
+
+  let first = true;
+  for (const b of blocks) {
+    const kw = first ? '    if' : '    else if';
+    first = false;
+    lines.push(`${kw} (${svCur} == ${b.id}) {`);
+    for (const s of b.stmts) lines.push(`      ${s}`);
+    if (b.isRet) {
+      if (!isVoid) lines.push(`      ${rvName} = (${retType.trim()})(${b.retV !== '' ? b.retV : '0'});`);
+      lines.push(`      ${splitTransition(exitId)}`);
+    } else if (b.cond) {
+      lines.push(`      if (${b.cond}) { ${splitTransition(b.yes)} } else { ${splitTransition(b.no)} }`);
+    } else {
+      lines.push(`      ${splitTransition(b.next || exitId)}`);
+    }
+    lines.push(`    }`);
+  }
+
+  lines.push(`    else {`);
+  if (isVoid) lines.push(`      return;`);
+  else        lines.push(`      return ${rvName};`);
+  lines.push(`    }`);
+  lines.push(`  }`);
+
+  return lines.join('\n');
+}
+
+// ── Strategy D: Triple XOR split + switch ────────────────────────────────────
+// Three 32-bit variables where (a ^ b ^ c) = current state.
+// Harder to automate: tools must track three interrelated state variables.
+function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
+  const isVoid = /\bvoid\b/.test(retType) && !/\*/.test(retType);
+
+  const svA    = '_sta' + (rng() >>> 0).toString(16).slice(-3);
+  const svB    = '_stb' + (rng() >>> 0).toString(16).slice(-3);
+  const svC    = '_stc' + (rng() >>> 0).toString(16).slice(-3);
+  const rvName = '_rv'  + (rng() >>> 0).toString(16).slice(-4);
+
+  function tripleInit(id) {
+    const aVal = rng() >>> 0;
+    const bVal = rng() >>> 0;
+    const cVal = (parseId(id) ^ aVal ^ bVal) >>> 0;
+    return {
+      aDecl: `  unsigned int ${svA} = 0x${aVal.toString(16).toUpperCase()}U;`,
+      bDecl: `  unsigned int ${svB} = 0x${bVal.toString(16).toUpperCase()}U;`,
+      cDecl: `  unsigned int ${svC} = 0x${cVal.toString(16).toUpperCase()}U;`,
+      read:  `(${svA} ^ ${svB} ^ ${svC})`,
+    };
+  }
+
+  function tripleTransition(id) {
+    const aVal = rng() >>> 0;
+    const bVal = rng() >>> 0;
+    const cVal = (parseId(id) ^ aVal ^ bVal) >>> 0;
+    return `${svA} = 0x${aVal.toString(16).toUpperCase()}U; ` +
+           `${svB} = 0x${bVal.toString(16).toUpperCase()}U; ` +
+           `${svC} = 0x${cVal.toString(16).toUpperCase()}U;`;
+  }
+
+  const { aDecl, bDecl, cDecl, read } = tripleInit(entryId);
+  const lines = [];
+
+  if (hoistedDecls && hoistedDecls.length > 0) {
+    for (const d of hoistedDecls) lines.push(`  ${d}`);
+  }
+  lines.push(aDecl);
+  lines.push(bDecl);
+  lines.push(cDecl);
+  if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
+
+  lines.push(`  while (1) {`);
+  lines.push(`    switch (${read}) {`);
+
+  for (const b of blocks) {
+    lines.push(`      case ${b.id}: {`);
+    for (const s of b.stmts) lines.push(`        ${s}`);
+    if (b.isRet) {
+      if (!isVoid) lines.push(`        ${rvName} = (${retType.trim()})(${b.retV !== '' ? b.retV : '0'});`);
+      lines.push(`        { ${tripleTransition(exitId)} break; }`);
+    } else if (b.cond) {
+      lines.push(`        if (${b.cond}) { ${tripleTransition(b.yes)} } else { ${tripleTransition(b.no)} }`);
+      lines.push(`        break;`);
+    } else {
+      lines.push(`        { ${tripleTransition(b.next || exitId)} break; }`);
+    }
+    lines.push(`      }`);
+  }
+
+  lines.push(`      case ${exitId}: default: {`);
+  if (isVoid) lines.push(`        return;`);
+  else        lines.push(`        return ${rvName};`);
+  lines.push(`      }`);
+  lines.push(`    }`);
+  lines.push(`  }`);
+
+  return lines.join('\n');
+}
+
+// ── Strategy selector (A/B/C/D + auto) ───────────────────────────────────────
+function emitMulti(blocks, entryId, exitId, retType, rng, hoistedDecls, strategy) {
+  const { emit: emitA } = require('./emitter');
+  const s = strategy === 'A' ? 'A'
+          : strategy === 'B' ? 'B'
+          : strategy === 'C' ? 'C'
+          : strategy === 'D' ? 'D'
+          : (['A','B','C','D'])[rng() % 4];
+  if (s === 'B') return emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  if (s === 'C') return emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  if (s === 'D') return emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  return emitA(blocks, entryId, exitId, retType, rng, hoistedDecls);
+}
+
+// Returns { code, strategy } for per-function tracking in pipeline
+function emitMultiTagged(blocks, entryId, exitId, retType, rng, hoistedDecls, strategy) {
+  const { emit: emitA } = require('./emitter');
+  const s = strategy === 'A' ? 'A'
+          : strategy === 'B' ? 'B'
+          : strategy === 'C' ? 'C'
+          : strategy === 'D' ? 'D'
+          : (['A','B','C','D'])[rng() % 4];
+  let code;
+  if (s === 'B') code = emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  else if (s === 'C') code = emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  else if (s === 'D') code = emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  else code = emitA(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  return { code, strategy: s };
+}
+
+module.exports = { emitMulti, emitMultiTagged, emitStrategyB, emitStrategyC, emitStrategyD };
