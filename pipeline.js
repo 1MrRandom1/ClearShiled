@@ -130,7 +130,7 @@ function run(src, userOpts = {}, level = 2) {
   if (opts.xor) {
     const deg = opts.strDegree !== null && opts.strDegree !== undefined
       ? opts.strDegree
-      : (level >= 3 ? 2 : 1);
+      : (level >= 3 ? 3 : 1);
     const { result: r, preamble, count } = xorStrings2(result, deg);
     result = r;
     strPreamble = preamble;
