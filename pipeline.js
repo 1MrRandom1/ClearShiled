@@ -9,11 +9,11 @@
 //   4.  XOR/multi-layer string encryption  (strenc2, degree=1/2/3)
 //   5.  Stack strings           (complement when XOR disabled)
 //   5b. Variable splitting      (BEFORE CFG)
-//   6.  Opaque predicates       (BEFORE CFG)
-//   7.  CFG flattening          (strategies A/B/C/D + block splitting in 2.2)
-//   8.  Bogus Control Flow
-//   9.  Indirect calls
-//  10.  MBA transforms          (registry-based multi-variant in 2.2)
+//   6.  CFG flattening          (strategies A/B/C/D + block splitting in 2.2)
+//   7.  MBA transforms          (BEFORE opaque/BCF — protects predicates from corruption)
+//   8.  Opaque predicates
+//   9.  Bogus Control Flow
+//  10.  Indirect calls
 //  11.  Constant encoding
 //  12.  Symbol renaming
 //  13.  Whitespace compact      (MAX only)
@@ -155,27 +155,7 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Variable splitting (no simple int literals found)');
   } else skipped.push('Variable splitting');
 
-  // ── 6. Opaque predicates ─────────────────────────────────────────────────────
-  if (opts.opaque) {
-    const fns = findFunctions(result);
-    [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
-      try {
-        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
-        if (!fnOpts.opaque) return;
-        const density = level >= 3 ? 0.5 : 0.3;
-        const { result: r, injected } = injectOpaques(fn.body, density);
-        stats.opaques += injected;
-        if (!perFunction[fn.name]) perFunction[fn.name] = {};
-        perFunction[fn.name].opaques = injected;
-        result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
-      } catch (_) {}
-    });
-    if (stats.opaques > 0)
-      techniques.push(`Opaque predicates — ${stats.opaques}`);
-    else skipped.push('Opaque predicates (no eligible statements)');
-  } else skipped.push('Opaque predicates');
-
-  // ── 7. CFG flattening ────────────────────────────────────────────────────────
+  // ── 6. CFG flattening ────────────────────────────────────────────────────────
   if (opts.cfg) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
@@ -214,7 +194,36 @@ function run(src, userOpts = {}, level = 2) {
     techniques.push(`CFG flattening — ${stats.blocks} blocks, strategies: ${strategyStr}`);
   } else skipped.push('CFG flattening');
 
-  // ── 8. Bogus Control Flow ────────────────────────────────────────────────────
+  // ── 7. MBA transforms ───────────────────────────────────────────────────────
+  // Runs BEFORE opaque/BCF so MBA never touches the synthetic predicate guards.
+  if (opts.mba) {
+    const deg = opts.mba_degree || 2;
+    const { result: r, opsCount } = applyMBA(result, deg);
+    result = r; stats.mbaOps = opsCount;
+    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg}, registry-based identities`);
+  } else skipped.push('MBA transforms');
+
+  // ── 8. Opaque predicates ─────────────────────────────────────────────────────
+  if (opts.opaque) {
+    const fns = findFunctions(result);
+    [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
+      try {
+        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
+        if (!fnOpts.opaque) return;
+        const density = level >= 3 ? 0.5 : 0.3;
+        const { result: r, injected } = injectOpaques(fn.body, density);
+        stats.opaques += injected;
+        if (!perFunction[fn.name]) perFunction[fn.name] = {};
+        perFunction[fn.name].opaques = injected;
+        result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
+      } catch (_) {}
+    });
+    if (stats.opaques > 0)
+      techniques.push(`Opaque predicates — ${stats.opaques}`);
+    else skipped.push('Opaque predicates (no eligible statements)');
+  } else skipped.push('Opaque predicates');
+
+  // ── 9. Bogus Control Flow ────────────────────────────────────────────────────
   if (opts.bcf) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
@@ -234,7 +243,7 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Bogus control flow (no eligible statements)');
   } else skipped.push('Bogus control flow');
 
-  // ── 9. Indirect calls ────────────────────────────────────────────────────────
+  // ── 10. Indirect calls ────────────────────────────────────────────────────────
   if (opts.indirect) {
     const { result: r, count } = indirectCalls(result);
     result = r; stats.indirect = count;
@@ -242,14 +251,6 @@ function run(src, userOpts = {}, level = 2) {
       techniques.push(`Indirect calls — ${count} calls via function pointers`);
     else skipped.push('Indirect calls (no eligible calls)');
   } else skipped.push('Indirect calls');
-
-  // ── 10. MBA transforms ───────────────────────────────────────────────────────
-  if (opts.mba) {
-    const deg = opts.mba_degree || 2;
-    const { result: r, opsCount } = applyMBA(result, deg);
-    result = r; stats.mbaOps = opsCount;
-    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg}, registry-based identities`);
-  } else skipped.push('MBA transforms');
 
   // ── 11. Constant encoding ─────────────────────────────────────────────────────
   if (opts.constenc) {
