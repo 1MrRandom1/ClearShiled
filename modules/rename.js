@@ -14,7 +14,17 @@
 //   7. Everything else → consistent random hex name
 // ────────────────────────────────────────────────────────────────────────────
 
-const { rs } = require('./utils');
+const { rs, rh, rng } = require('./utils');
+
+// Lookalike name: same _[8-char] structure as rs() but with 0→O and 1→l
+// substitutions so the identifier is not pure [0-9a-f] and cannot be
+// bulk-matched or stripped by a single regex.
+function rn() {
+  if (rng() % 2 === 0) {
+    return '_' + rh(8).replace(/0/g, 'O').replace(/1/g, 'l');
+  }
+  return rs();
+}
 
 const RESERVED = new Set([
   // C keywords
@@ -58,7 +68,7 @@ function shouldSkip(id) {
   if (RESERVED.has(id))                     return true;  // reserved word
   if (id.startsWith('__'))                  return true;  // compiler builtin (__attribute__, __extension__, etc.)
   if (/^[A-Z_][A-Z0-9_]{1,}$/.test(id))   return true;  // ALL_CAPS macro
-  if (/^_[0-9a-f]{8}$/.test(id))           return true;  // already obfuscated
+  if (/^_[0-9a-fOl]{8}$/.test(id))         return true;  // already obfuscated (hex or lookalike)
   return false;
 }
 
@@ -109,7 +119,7 @@ function renameLine(line, map, counter) {
       if (shouldSkip(id)) {
         result += id;
       } else {
-        if (!map.has(id)) { map.set(id, rs()); counter.n++; }
+        if (!map.has(id)) { map.set(id, rn()); counter.n++; }
         result += map.get(id);
       }
       i = j;

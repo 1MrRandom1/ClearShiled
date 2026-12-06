@@ -86,16 +86,44 @@ function genDecoder(id, plainBytes, baseKey, degree = 1) {
   }
 
   const encLit = encBytes.join(', ');
+  // Three loop shapes chosen at random — prevents single-pattern matching
+  // of the decoder structure by automated de-obfuscation tools.
+  const loopShape = rng() % 3;
+  let loopLines;
+  if (loopShape === 1) {
+    // while-loop variant
+    loopLines = [
+      `    int ${loopI} = 0;`,
+      `    while (${loopI} < ${N}) {`,
+      `      ${decLine}`,
+      `      ${loopI}++;`,
+      `    }`,
+    ];
+  } else if (loopShape === 2 && N > 0) {
+    // do-while variant (safe: N > 0 always for encrypted strings)
+    loopLines = [
+      `    int ${loopI} = 0;`,
+      `    do {`,
+      `      ${decLine}`,
+      `      ${loopI}++;`,
+      `    } while (${loopI} < ${N});`,
+    ];
+  } else {
+    // classic for-loop (default / fallback)
+    loopLines = [
+      `    int ${loopI};`,
+      `    for (${loopI} = 0; ${loopI} < ${N}; ${loopI}++) {`,
+      `      ${decLine}`,
+      `    }`,
+    ];
+  }
   const lines = [
     `static char *${fnName}(void) {`,
     `  static const unsigned char ${encArr}[${N}] = {${encLit}};`,
     `  static char ${bufArr}[${N + 1}];`,
     `  static volatile int ${doneV} = 0;`,
     `  if (!${doneV}) {`,
-    `    int ${loopI};`,
-    `    for (${loopI} = 0; ${loopI} < ${N}; ${loopI}++) {`,
-    `      ${decLine}`,
-    `    }`,
+    ...loopLines,
     `    ${bufArr}[${N}] = 0;`,
     `    ${doneV} = 1;`,
     `  }`,
