@@ -213,7 +213,7 @@ function run(src, userOpts = {}, level = 2) {
       try {
         const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.opaque) return;
-        const density = level >= 3 ? 0.5 : 0.3;
+        const density = level >= 3 ? 0.6 : 0.3;
         const { result: r, injected } = injectOpaques(fn.body, density);
         stats.opaques += injected;
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
@@ -233,7 +233,7 @@ function run(src, userOpts = {}, level = 2) {
       try {
         const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.bcf) return;
-        const density = level >= 3 ? 0.35 : 0.2;
+        const density = level >= 3 ? 0.4 : 0.2;
         const { result: r, injected } = injectBCF(fn.body, density);
         stats.bcf += injected;
         if (!perFunction[fn.name]) perFunction[fn.name] = {};

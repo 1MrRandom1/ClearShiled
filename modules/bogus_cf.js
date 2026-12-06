@@ -21,7 +21,7 @@
 // ────────────────────────────────────────────────────────────────────────────
 
 const { rng } = require('./utils');
-const { TRUE_PREDS, TRUE_PREDS_2V, mkVol } = require('./opaque');
+const { TRUE_PREDS, TRUE_PREDS_2V, TRUE_PREDS_3V, mkVol } = require('./opaque');
 
 // Perturb a statement for the dead branch: replace integer constants with
 // slightly different values so it looks like a real alternate computation.
@@ -61,7 +61,22 @@ function genDeadCompute() {
 // This eliminates the uniform `v|~v` fingerprint that pattern-based
 // de-obfuscators grep for.
 function buildGuard(indent, trimmed, deadStmt) {
-  if ((rng() % 4) === 0) {
+  const roll = rng() % 8;
+  if (roll === 0) {
+    // 3-variable algebraic predicate
+    const a = mkVol(), b = mkVol(), c = mkVol();
+    const pred = TRUE_PREDS_3V[rng() % TRUE_PREDS_3V.length](a.v, b.v, c.v);
+    return [
+      `${indent}{ ${a.decl} ${b.decl} ${c.decl}`,
+      `${indent}  if (${pred}) {`,
+      `${indent}    ${trimmed}`,
+      `${indent}  } else {`,
+      `${indent}    ${deadStmt}`,
+      `${indent}  }`,
+      `${indent}}`,
+    ];
+  } else if (roll <= 2) {
+    // 2-variable predicate
     const a = mkVol(), b = mkVol();
     const pred = TRUE_PREDS_2V[rng() % TRUE_PREDS_2V.length](a.v, b.v);
     return [
@@ -74,6 +89,7 @@ function buildGuard(indent, trimmed, deadStmt) {
       `${indent}}`,
     ];
   } else {
+    // 1-variable predicate (most common)
     const a = mkVol();
     const pred = TRUE_PREDS[rng() % TRUE_PREDS.length](a.v);
     return [

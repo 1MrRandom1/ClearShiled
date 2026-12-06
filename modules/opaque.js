@@ -88,6 +88,30 @@ const TRUE_PREDS_2V = [
   (a, b) => `((unsigned)(${a}) | (unsigned)(${b})) >= (unsigned)(${a})`,
 ];
 
+// ── Three-variable TRUE predicates ───────────────────────────────────────────
+// Algebraic identities over three volatile variables — maximally hard to prove
+// automatically since SMT must track three interrelated symbolic values.
+const TRUE_PREDS_3V = [
+  // Distributive law: a & (b | c) == (a & b) | (a & c)
+  (a, b, c) =>
+    `((unsigned)(${a}) & ((unsigned)(${b}) | (unsigned)(${c}))) == ` +
+    `(((unsigned)(${a}) & (unsigned)(${b})) | ((unsigned)(${a}) & (unsigned)(${c})))`,
+  // De Morgan triple: ~(a | b | c) == (~a & ~b & ~c)
+  (a, b, c) =>
+    `(~((unsigned)(${a}) | (unsigned)(${b}) | (unsigned)(${c}))) == ` +
+    `(~(unsigned)(${a}) & ~(unsigned)(${b}) & ~(unsigned)(${c}))`,
+  // Associative AND: (a & b) & c == a & (b & c)
+  (a, b, c) =>
+    `(((unsigned)(${a}) & (unsigned)(${b})) & (unsigned)(${c})) == ` +
+    `((unsigned)(${a}) & ((unsigned)(${b}) & (unsigned)(${c})))`,
+  // OR lower-bound: (a | b | c) >= a — any OR can only increase
+  (a, b, c) =>
+    `((unsigned)(${a}) | (unsigned)(${b}) | (unsigned)(${c})) >= (unsigned)(${a})`,
+  // AND upper-bound: (a & b & c) <= a — any AND can only decrease
+  (a, b, c) =>
+    `((unsigned)(${a}) & (unsigned)(${b}) & (unsigned)(${c})) <= (unsigned)(${a})`,
+];
+
 // ── FALSE predicates ─────────────────────────────────────────────────────────
 const FALSE_PREDS = [
   v => `(${v} & ~${v}) != 0`,
@@ -136,7 +160,18 @@ function injectOpaques(body, density = 0.35) {
       const roll = rng() % 10;
 
       if (roll === 0) {
-        // ~10%: chain two single-variable predicates with AND — maximally opaque
+        // ~10%: three-variable algebraic predicate — hardest to prove automatically
+        const a = mkVol(), b = mkVol(), c = mkVol();
+        const pred = TRUE_PREDS_3V[rng() % TRUE_PREDS_3V.length](a.v, b.v, c.v);
+        out.push(`${indent}{ ${a.decl} ${b.decl} ${c.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}  if (${pred}) {`);
+        out.push(`${indent}    ${trimmed}`);
+        out.push(`${indent}  } else {`);
+        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(`${indent}  }`);
+        out.push(`${indent}}`);
+      } else if (roll === 1) {
+        // ~10%: chain two single-variable predicates with AND
         const a1 = mkVol(), a2 = mkVol();
         const pred1 = TRUE_PREDS[rng() % TRUE_PREDS.length](a1.v);
         const pred2 = TRUE_PREDS[rng() % TRUE_PREDS.length](a2.v);
@@ -147,8 +182,8 @@ function injectOpaques(body, density = 0.35) {
         out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
-      } else if (roll <= 2) {
-        // ~25% (after removing 10%): two-variable predicate
+      } else if (roll <= 3) {
+        // ~20%: two-variable predicate
         const a = mkVol(), b = mkVol();
         const pred = TRUE_PREDS_2V[rng() % TRUE_PREDS_2V.length](a.v, b.v);
         out.push(`${indent}{ ${a.decl} ${b.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
@@ -178,4 +213,4 @@ function injectOpaques(body, density = 0.35) {
   return { result: out.join('\n'), injected };
 }
 
-module.exports = { injectOpaques, mkVol, TRUE_PREDS, TRUE_PREDS_2V, FALSE_PREDS };
+module.exports = { injectOpaques, mkVol, TRUE_PREDS, TRUE_PREDS_2V, TRUE_PREDS_3V, FALSE_PREDS };
