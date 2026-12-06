@@ -27,7 +27,7 @@
 //   meta.cfgMetrics       — per-function { originalBlocks, blocks, edges, cyclomatic }
 // ────────────────────────────────────────────────────────────────────────────
 
-const { reseed, seedWith, stripComments, findFunctions } = require('./modules/utils');
+const { reseed, seedWith, stripComments, findFunctions, rng } = require('./modules/utils');
 const { flattenCFG }         = require('./modules/cfg2/index');
 const { applyMBA }           = require('./modules/mba2/index');
 const { resetVariantIdx }    = require('./modules/mba2/identities');
@@ -93,7 +93,9 @@ function run(src, userOpts = {}, level = 2) {
     opts.mba_degree = 1;
   }
   if (level >= 3) {
-    opts.mba_degree = 4;
+    // Stochastic depth 3–6: same seed always gives same depth,
+    // but depth varies across builds, defeating tool fingerprinting.
+    opts.mba_degree = 3 + (rng() % 4);
   }
 
   const techniques   = [], skipped = [];

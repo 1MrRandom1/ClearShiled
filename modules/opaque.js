@@ -133,9 +133,22 @@ function injectOpaques(body, density = 0.35) {
 
     if (eligible && (rng() / 0x100000000) < density) {
       const dv = rs();
+      const roll = rng() % 10;
 
-      // ~25% of the time use a two-variable predicate for more structural variety
-      if ((rng() % 4) === 0) {
+      if (roll === 0) {
+        // ~10%: chain two single-variable predicates with AND — maximally opaque
+        const a1 = mkVol(), a2 = mkVol();
+        const pred1 = TRUE_PREDS[rng() % TRUE_PREDS.length](a1.v);
+        const pred2 = TRUE_PREDS[rng() % TRUE_PREDS.length](a2.v);
+        out.push(`${indent}{ ${a1.decl} ${a2.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}  if ((${pred1}) && (${pred2})) {`);
+        out.push(`${indent}    ${trimmed}`);
+        out.push(`${indent}  } else {`);
+        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(`${indent}  }`);
+        out.push(`${indent}}`);
+      } else if (roll <= 2) {
+        // ~25% (after removing 10%): two-variable predicate
         const a = mkVol(), b = mkVol();
         const pred = TRUE_PREDS_2V[rng() % TRUE_PREDS_2V.length](a.v, b.v);
         out.push(`${indent}{ ${a.decl} ${b.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
@@ -146,6 +159,7 @@ function injectOpaques(body, density = 0.35) {
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
       } else {
+        // ~65%: single-variable predicate (original path)
         const a = mkVol();
         out.push(`${indent}{ ${a.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
         out.push(`${indent}  if (${truePred(a.v)}) {`);
