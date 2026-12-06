@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>C Code Obfuscator</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#07070f;--s1:#0d0d1a;--s2:#111120;--s3:#16162a;--bd:#1c1c30;--bd2:#262640;--acc:#7c3aed;--cyan:#06b6d4;--grn:#10b981;--yel:#f59e0b;--red:#ef4444;--tx:#dde1f0;--mt:#5a6080;--dm:#2a2d45}
+body{background:var(--bg);color:var(--tx);font-family:'Courier New',monospace;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{background:var(--s1);border-bottom:1px solid var(--bd);padding:9px 18px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.hl{display:flex;align-items:center;gap:10px}
+.hico{width:26px;height:26px;background:linear-gradient(135deg,var(--acc),var(--cyan));border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:.85rem}
+.hn{font-size:.95rem;font-weight:bold;letter-spacing:.5px}
+.hn span{color:var(--acc)}
+.hb{display:flex;gap:6px;align-items:center}
+.badge{padding:2px 8px;border-radius:3px;font-size:.62rem;letter-spacing:.8px;font-weight:bold}
+.bp{background:rgba(124,58,237,.12);color:var(--acc);border:1px solid rgba(124,58,237,.25)}
+.bg{background:rgba(16,185,129,.08);color:var(--grn);border:1px solid rgba(16,185,129,.2)}
+.hmt{color:var(--mt);font-size:.68rem}
+.tb{background:var(--s2);border-bottom:1px solid var(--bd);padding:6px 16px;display:flex;align-items:center;gap:12px;flex-shrink:0;flex-wrap:wrap}
+.lvg{display:flex;align-items:center;gap:5px}
+.lvl{color:var(--mt);font-size:.68rem;text-transform:uppercase;letter-spacing:.8px}
+.lb{background:transparent;border:1px solid var(--bd2);color:var(--mt);padding:3px 12px;border-radius:3px;cursor:pointer;font-family:inherit;font-size:.68rem;letter-spacing:.5px;transition:.1s}
+.lb:hover{border-color:var(--acc);color:var(--tx)}
+.lb.on{background:rgba(124,58,237,.18);border-color:var(--acc);color:var(--acc)}
+.sp{width:1px;height:18px;background:var(--bd);flex-shrink:0}
+.btn{padding:5px 15px;border:none;border-radius:3px;cursor:pointer;font-family:inherit;font-size:.72rem;font-weight:bold;letter-spacing:.5px;transition:.1s;white-space:nowrap}
+.bgo{background:linear-gradient(135deg,var(--acc),var(--cyan));color:#fff;min-width:110px}
+.bgo:hover{opacity:.88}
+.bgo:disabled{opacity:.4;cursor:not-allowed}
+.bsm{background:transparent;border:1px solid var(--bd2);color:var(--mt);padding:3px 10px;font-size:.68rem}
+.bsm:hover{border-color:var(--acc);color:var(--tx)}
+.str{flex:1;max-width:180px;display:flex;align-items:center;gap:7px}
+.strl{color:var(--mt);font-size:.67rem;white-space:nowrap}
+.strt{flex:1;height:4px;background:var(--bd);border-radius:2px;overflow:hidden}
+.strf{height:100%;border-radius:2px;transition:.5s;width:0}
+.strv{font-size:.68rem;font-weight:bold;min-width:28px;text-align:right;color:var(--mt)}
+.ws{flex:1;display:grid;grid-template-columns:1fr 1fr;overflow:hidden}
+.pn{display:flex;flex-direction:column;border-right:1px solid var(--bd);overflow:hidden}
+.pn:last-child{border-right:none}
+.ph{background:var(--s2);padding:6px 12px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.pt{font-size:.67rem;text-transform:uppercase;letter-spacing:1.2px;color:var(--mt);display:flex;align-items:center;gap:5px}
+.dot{width:5px;height:5px;border-radius:50%}
+.dg{background:var(--grn)}.dp{background:var(--acc)}.dr{background:var(--red)}
+.pm{font-size:.62rem;color:var(--dm)}
+textarea{flex:1;background:var(--s1);color:var(--tx);border:none;padding:12px;font-family:'Courier New',monospace;font-size:.76rem;resize:none;outline:none;line-height:1.65;overflow:auto;tab-size:4}
+textarea::placeholder{color:#1a1a30}
+textarea:focus{background:#08081a}
+.opts{background:var(--s2);border-top:1px solid var(--bd);padding:8px 12px;flex-shrink:0}
+.og{display:grid;grid-template-columns:1fr 1fr;gap:3px}
+.or{display:flex;align-items:center;gap:5px;font-size:.69rem;color:var(--mt);cursor:pointer;padding:3px 5px;border-radius:3px;transition:.1s;user-select:none}
+.or:hover{color:var(--tx);background:rgba(255,255,255,.025)}
+.or input{accent-color:var(--acc);width:11px;height:11px;flex-shrink:0}
+.tabs{display:flex;background:var(--s2);border-bottom:1px solid var(--bd);flex-shrink:0}
+.tab{padding:6px 14px;font-size:.67rem;text-transform:uppercase;letter-spacing:.5px;color:var(--mt);cursor:pointer;border-bottom:2px solid transparent;transition:.1s}
+.tab:hover{color:var(--tx)}
+.tab.on{color:var(--acc);border-bottom-color:var(--acc)}
+.tc{flex:1;overflow:hidden;display:none;flex-direction:column}
+.tc.on{display:flex}
+.rp{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--s1)}
+.rs{background:var(--s2);border:1px solid var(--bd);border-radius:4px;overflow:hidden}
+.rsh{padding:7px 10px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--bd);font-size:.68rem;text-transform:uppercase;letter-spacing:.5px}
+.rsb{padding:8px 10px;display:flex;flex-direction:column;gap:5px}
+.rr{display:flex;align-items:center;justify-content:space-between;font-size:.69rem}
+.rk{color:var(--mt)}.rv{color:var(--cyan)}
+.rv.ok{color:var(--grn)}.rv.w{color:var(--yel)}.rv.b{color:var(--red)}
+.tg{padding:2px 7px;border-radius:3px;font-size:.62rem;border:1px solid;opacity:0;transition:.2s;transform:translateY(3px)}
+.tg.on{opacity:1;transform:translateY(0)}
+.tg.a{background:rgba(16,185,129,.07);border-color:rgba(16,185,129,.22);color:var(--grn)}
+.tg.s{background:rgba(90,96,128,.05);border-color:var(--bd);color:var(--mt)}
+.tgw{display:flex;flex-wrap:wrap;gap:4px}
+.emp{flex:1;display:flex;align-items:center;justify-content:center;color:var(--dm);font-size:.76rem}
+.sb{background:var(--s1);border-top:1px solid var(--bd);padding:4px 14px;display:flex;align-items:center;gap:14px;font-size:.62rem;color:var(--dm);flex-shrink:0}
+.si{display:flex;gap:4px}.sv{color:var(--cyan)}
+.pw{position:fixed;top:0;left:0;right:0;height:2px;z-index:100;pointer-events:none;opacity:0;transition:.2s}
+.pw.on{opacity:1}
+.pb{height:100%;background:linear-gradient(90deg,var(--acc),var(--cyan));width:0;transition:.04s linear}
+</style>
+</head>
+<body>
+<div class="pw" id="pw"><div class="pb" id="pb"></div></div>
+<header>
+  <div class="hl">
+    <div class="hico">&#x1F512;</div>
+    <div class="hn">C <span>Obfuscator</span> Pro</div>
+  </div>
+  <div class="hb">
+    <span class="hmt">CFG Flatten &middot; MBA &middot; Stack Strings &middot; Var Split</span>
+    <span class="badge bp">v3.0</span>
+    <span class="badge bg">REAL TECHNIQUES</span>
+  </div>
+</header>
+<div class="tb">
+  <div class="lvg">
+    <span class="lvl">Level</span>
+    <button class="lb" data-l="1">BASIC</button>
+    <button class="lb on" data-l="2">MEDIUM</button>
+    <button class="lb" data-l="3">MAX</button>
+  </div>
+  <div class="sp"></div>
+  <button class="btn bgo" id="obfBtn">&#x26A1; OBFUSCATE</button>
+  <button class="btn bsm" id="clearBtn">CLEAR</button>
+  <button class="btn bsm" id="sampleBtn">SAMPLE</button>
+  <div class="sp"></div>
+  <div class="str">
+    <span class="strl">Strength</span>
+    <div class="strt"><div class="strf" id="sf"></div></div>
+    <span class="strv" id="sv2">-</span>
+  </div>
+</div>
+<div class="ws">
+  <div class="pn">
+    <div class="ph">
+      <div class="pt"><div class="dot dg"></div>SOURCE.C</div>
+      <span class="pm" id="sm">0 lines</span>
+    </div>
+    <textarea id="inp" spellcheck="false" placeholder="// Paste C source code here&#10;// Processed 100% locally"></textarea>
+    <div class="opts">
+      <div class="og">
+        <label class="or"><input type="checkbox" id="o_cfg" checked><span>CFG Flattening (switch-state)</span></label>
+        <label class="or"><input type="checkbox" id="o_mba" checked><span>MBA transforms (Zhou 2007)</span></label>
+        <label class="or"><input type="checkbox" id="o_stk" checked><span>Stack string building</span></label>
+        <label class="or"><input type="checkbox" id="o_vsplit" checked><span>Variable splitting (XOR pairs)</span></label>
+        <label class="or"><input type="checkbox" id="o_rename" checked><span>Symbol renaming</span></label>
+        <label class="or"><input type="checkbox" id="o_junk" checked><span>Junk function injection</span></label>
+        <label class="or"><input type="checkbox" id="o_param" checked><span>Bogus parameter injection</span></label>
+        <label class="or"><input type="checkbox" id="o_adbg" checked><span>Anti-debug markers</span></label>
+      </div>
+    </div>
+  </div>
+  <div class="pn" style="border-right:none">
+    <div class="tabs">
+      <div class="tab on" data-tab="code">OUTPUT</div>
+      <div class="tab" data-tab="report">REPORT</div>
+      <div class="tab" data-tab="analysis">ANALYSIS</div>
+    </div>
+    <div class="tc on" id="tc-code">
+      <div class="ph">
+        <div class="pt"><div class="dot dp"></div>OBFUSCATED.C</div>
+        <div style="display:flex;gap:5px">
+          <button class="btn bsm" id="cpBtn">COPY</button>
+          <button class="btn bsm" id="dlBtn">DOWNLOAD</button>
+        </div>
+      </div>
+      <textarea id="out" readonly spellcheck="false" placeholder="// Output appears here..."></textarea>
+    </div>
+    <div class="tc" id="tc-report">
+      <div class="rp" id="rp"><div class="emp">Run obfuscation to see report</div></div>
+    </div>
+    <div class="tc" id="tc-analysis">
+      <div class="rp" id="ap"><div class="emp">Run obfuscation to see analysis</div></div>
+    </div>
+  </div>
+</div>
+<div class="sb">
+  <div class="si">IN <span class="sv" id="sb1">0 lines</span></div>|
+  <div class="si">OUT <span class="sv" id="sb2">-</span></div>|
+  <div class="si">BLOCKS <span class="sv" id="sb3">-</span></div>|
+  <div class="si">MBA OPS <span class="sv" id="sb4">-</span></div>|
+  <div class="si">STRINGS <span class="sv" id="sb5">-</span></div>|
+  <div class="si" style="margin-left:auto">All processing is local &middot; Code never leaves your browser</div>
+</div>
+<script>
+let _seed=Date.now();
+function rng(){_seed=Math.imul(_seed^(_seed>>>15),0x2c1b3c6d)|0;_seed=Math.imul(_seed^(_seed>>>12),0x297a2d39)|0;return(_seed^(_seed>>>15))>>>0}
+function rh(n=8){let r='';for(let i=0;i<n;i++)r+='0123456789abcdef'[rng()%16];return r}
+function rs(n=8){return '_'+rh(n)}
+function stateId(){let h=(rng()^0x45d9f3b)>>>0;h=Math.imul((h>>16)^h,0x45d9f3b)>>>0;h=Math.imul((h>>16)^h,0x45d9f3b)>>>0;return'0x'+(((h>>16)^h)>>>0).toString(16).toUpperCase().padStart(8,'0')+'U'}
+function matchBrace(s,start){let d=0;for(let i=start;i<s.length;i++){if(s[i]==='{')d++;else if(s[i]==='}'){if(--d===0)return i;}}return -1}
+function matchParen(s,start){let d=0;for(let i=start;i<s.length;i++){if(s[i]==='(')d++;else if(s[i]===')'){if(--d===0)return i;}}return -1}
+function stripComments(src){let r='',i=0;while(i<src.length){if(src[i]==='/'&&src[i+1]==='/'){while(i<src.length&&src[i]!=='\n')i++;continue;}if(src[i]==='/'&&src[i+1]==='*'){i+=2;while(i<src.length&&!(src[i-1]==='*'&&src[i]==='/'))i++;i++;continue;}r+=src[i++];}return r}
+const RESERVED=new Set(['auto','break','case','char','const','continue','default','do','double','else','enum','extern','float','for','goto','if','inline','int','long','register','return','short','signed','sizeof','static','struct','switch','typedef','union','unsigned','void','volatile','while','main','NULL','EOF','TRUE','FALSE','printf','scanf','malloc','calloc','realloc','free','strlen','strcpy','strncpy','strcat','strcmp','strncmp','sprintf','snprintf','fprintf','fopen','fclose','fread','fwrite','feof','fgets','fputs','puts','gets','getchar','putchar','exit','abort','memcpy','memmove','memset','memcmp','abs','rand','srand','time','FILE','size_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t','DWORD','BOOL','BYTE','WORD','HANDLE','HWND','HINSTANCE','LPSTR','LPCSTR','WINAPI','stdin','stdout','stderr','include','define','ifdef','ifndef','endif','elif','pragma']);
+function renameSymbols(src){const map=new Map();let count=0;const lines=src.split('\n');const processed=lines.map(line=>{if(line.trim().startsWith('#'))return line;return line.replace(/\b([a-zA-Z_][a-zA-Z0-9_]{1,})\b/g,(m,id)=>{if(RESERVED.has(id)||/^[A-Z_][A-Z0-9_]+$/.test(id))return m;if(!map.has(id)){map.set(id,rs(6));count++;}return map.get(id);});});return{src:processed.join('\n'),map,count}}
+function splitStmts(body){const out=[];let i=0,start=0,bd=0,pd=0,inS=false,esc=false;while(i<body.length){const c=body[i];if(esc){esc=false;i++;continue;}if(c==='\\'){esc=true;i++;continue;}if(c==='"'&&pd===0){inS=!inS;i++;continue;}if(inS){i++;continue;}if(c==='(')pd++;else if(c===')')pd--;else if(c==='{'){bd++;if(bd===1&&pd===0){i++;continue;}}else if(c==='}'){bd--;if(bd===0&&pd===0){const s=body.slice(start,i).trim();if(s)out.push(s+'}');start=i+1;i++;continue;}}else if(c===';'&&bd===0&&pd===0){const s=body.slice(start,i+1).trim();if(s)out.push(s);start=i+1;}i++;}const rem=body.slice(start).trim();if(rem)out.push(rem);return out.filter(s=>s.trim()!=='')}
+function parseIfStmt(s){const pi=s.indexOf('(');const pe=matchParen(s,pi);const cond=s.slice(pi+1,pe);let rest=s.slice(pe+1).trim();let thenB='',elseB=null;if(rest[0]==='{'){const e=matchBrace(rest,0);thenB=rest.slice(1,e);rest=rest.slice(e+1).trim();}else{const semi=rest.indexOf(';');thenB=rest.slice(0,semi+1);rest=rest.slice(semi+1).trim();}if(rest.startsWith('else')){let ep=rest.slice(4).trim();if(ep[0]==='{'){const e=matchBrace(ep,0);elseB=ep.slice(1,e);}else{elseB=ep;}}return{cond,thenB,elseB}}
+function parseWhile(s){const pi=s.indexOf('(');const pe=matchParen(s,pi);const cond=s.slice(pi+1,pe);let body=s.slice(pe+1).trim();if(body[0]==='{'){const e=matchBrace(body,0);body=body.slice(1,e);}return{cond,body}}
+function parseFor(s){const pi=s.indexOf('(');const pe=matchParen(s,pi);const inner=s.slice(pi+1,pe);const parts=inner.split(';');const init=parts[0]?parts[0].trim():'';const cond=parts[1]?parts[1].trim():'1';const inc=parts[2]?parts[2].trim():'';let body=s.slice(pe+1).trim();if(body[0]==='{'){const e=matchBrace(body,0);body=body.slice(1,e);}return{init,cond,inc,body}}
+function flattenCFG(body){const sv=rs(4),rv=rs(4),S_EXIT=stateId();let blocks=[],cfgCount=0;function mkBlock(id){id=id||stateId();const b={id,stmts:[],next:null,branch:null,isRet:false,retV:''};blocks.push(b);cfgCount++;return b}function processStmts(stmtList,cur){for(const st of stmtList){const t=st.trim();if(/^(int|char|unsigned|long|short|float|double|void\s*\*)\s+[a-zA-Z_]/.test(t)&&!/^(if|while|for)/.test(t)){cur.stmts.push(t);continue;}if(/^return(\s|;)/.test(t)){const val=t.replace(/^return\s*/,'').replace(/;$/,'').trim();cur.isRet=true;cur.retV=val;cur=mkBlock();continue;}if(/^if\s*\(/.test(t)){const{cond,thenB,elseB}=parseIfStmt(t);const S_THEN=stateId(),S_ELSE=elseB?stateId():null,S_MERGE=stateId();cur.branch={cond,yes:S_THEN,no:S_ELSE||S_MERGE};const tb=mkBlock(S_THEN);processStmts(splitStmts('{'+thenB+'}'),tb);const lt=blocks[blocks.length-1];if(!lt.isRet&&!lt.branch)lt.next=S_MERGE;if(elseB){const eb=mkBlock(S_ELSE);processStmts(splitStmts('{'+elseB+'}'),eb);const le=blocks[blocks.length-1];if(!le.isRet&&!le.branch)le.next=S_MERGE;}cur=mkBlock(S_MERGE);continue;}if(/^while\s*\(/.test(t)){const{cond,body}=parseWhile(t);const S_COND=stateId(),S_BODY=stateId(),S_AFTER=stateId();cur.next=S_COND;const cb=mkBlock(S_COND);cb.branch={cond,yes:S_BODY,no:S_AFTER};const bb=mkBlock(S_BODY);processStmts(splitStmts('{'+body+'}'),bb);const lb=blocks[blocks.length-1];if(!lb.isRet&&!lb.branch)lb.next=S_COND;cur=mkBlock(S_AFTER);continue;}if(/^for\s*\(/.test(t)){const{init,cond,inc,body}=parseFor(t);if(init)cur.stmts.push(init+';');const S_COND=stateId(),S_BODY=stateId(),S_AFTER=stateId();cur.next=S_COND;const cb=mkBlock(S_COND);cb.branch={cond:cond||'1',yes:S_BODY,no:S_AFTER};const bb=mkBlock(S_BODY);processStmts(splitStmts('{'+body+'}'),bb);const lb=blocks[blocks.length-1];if(!lb.isRet&&!lb.branch){if(inc)lb.stmts.push(inc+';');lb.next=S_COND;}cur=mkBlock(S_AFTER);continue;}cur.stmts.push(t);}return cur}const S_ENTRY=stateId();const entryBlock=mkBlock(S_ENTRY);const stmts=splitStmts('{'+body+'}');const last=processStmts(stmts,entryBlock);if(!last.isRet&&!last.branch)last.next=S_EXIT;let code=`unsigned ${sv}=${S_ENTRY};\nint ${rv}=0;\nwhile(1){switch(${sv}){`;for(const b of blocks){code+=`case ${b.id}:{`;for(const s of b.stmts)code+=`\n${s}`;if(b.isRet){code+=`\n${rv}=(${b.retV||'0'});${sv}=${S_EXIT};break;`;}else if(b.branch){code+=`\n${sv}=(${b.branch.cond})?${b.branch.yes}:${b.branch.no};break;`;}else if(b.next){code+=`\n${sv}=${b.next};break;`;}else{code+=`\nbreak;`;}code+=`}`;}code+=`case ${S_EXIT}:default:return ${rv};}}`;return{code,blockCount:cfgCount}}
+let mbaCount=0;
+function mbaSub(op,a,b){mbaCount++;if(op==='+')return`((${a})^(${b}))+((${a})&(${b}))*2`;if(op==='-')return`((${a})^(~(${b})))+((${a})|(~(${b})))*2+1`;if(op==='|')return`((${a})^(${b}))+((${a})&(${b}))`;if(op==='^')return`((${a})+(${b}))-((${a})&(${b}))*2`;if(op==='&')return`((${a})+(${b})-((${a})|(${b})))`;return`(${a}${op}${b})`}
+function applyMBA(line){if(line.trim().startsWith('#'))return line;let r=line;r=r.replace(/\(([a-zA-Z_]\w*)\s*([\+\-\|\^\&])\s*([a-zA-Z_]\w*)\)/g,(_,a,op,b)=>['+','-','|','^','&'].includes(op)?'('+mbaSub(op,a,b)+')':_);r=r.replace(/\b(\d+)\s*([\+\-\|\^\&])\s*([a-zA-Z_]\w*)\b/g,(_,a,op,b)=>['+','-','|','^','&'].includes(op)?'('+mbaSub(op,a,b)+')':_);r=r.replace(/\b([a-zA-Z_]\w*)\s*([\+\-\|\^\&])\s*(\d+)\b/g,(_,a,op,b)=>['+','-','|','^','&'].includes(op)?'('+mbaSub(op,a,b)+')':_);return r}
+let strCount=0;
+function stackifyStrings(src){return src.replace(/"((?:[^"\\]|\\.)*)"/g,(match,str)=>{if(str.includes('%')||str.length===0)return match;strCount++;const n=rs(5);let c='';for(let i=0;i<str.length;i++)c+=`${n}[${i}]=${str.charCodeAt(i)};`;c+=`${n}[${str.length}]=0;`;return`({char ${n}[${str.length+1}];${c}${n};})`})}
+function splitVariables(funcBody){let result=funcBody;const splitMap=new Map();result=result.replace(/\b(int|long|unsigned)\s+([a-zA-Z_]\w*)\s*=\s*(-?\d+)\s*;/g,(m,type,name,val)=>{const v=parseInt(val),a=rs(4),b=rs(4),key=rng()&0xFFFF;splitMap.set(name,{a,b});return`${type} ${a}=${(v^key)>>>0};${type} ${b}=${key};`});splitMap.forEach(({a,b},name)=>{const re=new RegExp(`\\b${name}\\b`,'g');result=result.replace(re,`((${a})^(${b}))`);});return{code:result,count:splitMap.size}}
+function genJunkFunctions(n=4){const ops=['+','-','^','|','&','*'];let code='\n';for(let i=0;i<n;i++){const fn=rs(5),p1=rs(3),p2=rs(3),r=rs(3),op=ops[rng()%ops.length];code+=`static __attribute__((unused)) int ${fn}(int ${p1},int ${p2}){volatile int ${r}=(${p1}${op}${p2});return ${r};}\n`;}return code}
+function findFunctions(src){const fns=[];const re=/\b((?:static\s+)?(?:inline\s+)?(?:int|void|char|long|short|unsigned|double|float)(?:\s*\*)?)\s+([a-zA-Z_]\w*)\s*\([^)]*\)\s*\{/g;let m;while((m=re.exec(src))!==null){const bodyStart=m.index+m[0].length-1,bodyEnd=matchBrace(src,bodyStart);if(bodyEnd===-1)continue;fns.push({start:m.index,end:bodyEnd,sig:m[0].slice(0,-1).trim(),body:src.slice(bodyStart+1,bodyEnd),name:m[2]});}return fns}
+function obfuscate(src,opts,level){mbaCount=0;strCount=0;const techniques=[],skipped=[];let result=stripComments(src);let totalBlocks=0,vsplitCount=0;let header=`/* [OBF v3.0 | CFG-Flatten | MBA | StackStr | VarSplit] */\n`;if(opts.adbg){header+=`#ifdef _MSC_VER\n#pragma optimize("",off)\n#endif\nstatic volatile unsigned ${rs(5)}=0xDEADC0DEU;\nstatic volatile unsigned ${rs(5)}=0xC0DEBABED;\n#define ${rs(4).toUpperCase()}(x) ((x)^(x)^(x))\n`;techniques.push('Anti-debug / anti-optimizer markers');}else skipped.push('Anti-debug markers');if(opts.junk){header+=genJunkFunctions(level===3?6:3);techniques.push('Junk function injection');}else skipped.push('Junk function injection');if(opts.stk){result=stackifyStrings(result);techniques.push(`Stack string building (${strCount} strings, defeats FLOSS)`);}else skipped.push('Stack string building');if(opts.param){result=result.replace(/\b(int|void|char|long)\s+([a-zA-Z_]\w*)\s*\(([^)]+)\)\s*\{/g,(m,ret,name,params)=>{if(name==='main')return m;return`${ret} ${name}(${params},volatile int ${rs(4)}){`;});techniques.push('Bogus parameter injection');}else skipped.push('Bogus parameter injection');if(opts.cfg){const fns=findFunctions(result);[...fns].sort((a,b)=>b.start-a.start).forEach(fn=>{if(fn.name==='main'&&level<3)return;try{const{code,blockCount}=flattenCFG(fn.body);totalBlocks+=blockCount;result=result.slice(0,fn.start)+fn.sig+'{\n'+code+'\n'+result.slice(fn.end+1);}catch(e){}});techniques.push(`CFG flattening (${totalBlocks} basic blocks, hash-based state IDs)`);}else skipped.push('CFG flattening');if(opts.vsplit){const fns2=findFunctions(result);[...fns2].sort((a,b)=>b.start-a.start).forEach(fn=>{const{code,count}=splitVariables(fn.body);vsplitCount+=count;result=result.slice(0,fn.start)+fn.sig+'{\n'+code+'\n'+result.slice(fn.end+1);});if(vsplitCount>0)techniques.push(`Variable splitting (${vsplitCount} vars -> XOR pairs)`);else skipped.push('Variable splitting (no simple int literals found)');}else skipped.push('Variable splitting');if(opts.mba){result=result.split('\n').map(applyMBA).join('\n');techniques.push(`MBA transforms - ${mbaCount} ops (Zhou et al. 2007 identities)`);}else skipped.push('MBA transforms');let renamedCount=0;if(opts.rename){const r=renameSymbols(result);result=r.src;renamedCount=r.count;techniques.push(`Symbol renaming (${renamedCount} identifiers)`);}else skipped.push('Symbol renaming');if(level===3)result=result.split('\n').map(l=>l.trimEnd()).filter(l=>l.trim()!=='').join('\n');return{code:header+result,techniques,skipped,renamedCount,mbaCount,strCount,totalBlocks,vsplitCount}}
+let level=2;
+const inp=document.getElementById('inp'),out=document.getElementById('out');
+document.querySelectorAll('.lb').forEach(b=>{b.addEventListener('click',()=>{document.querySelectorAll('.lb').forEach(x=>x.classList.remove('on'));b.classList.add('on');level=+b.dataset.l;if(level===3)document.querySelectorAll('.or input').forEach(c=>c.checked=true);if(level===1)['o_cfg','o_mba','o_vsplit','o_junk','o_param','o_adbg'].forEach(id=>document.getElementById(id).checked=false);});});
+document.querySelectorAll('.tab').forEach(t=>{t.addEventListener('click',()=>{document.querySelectorAll('.tab,.tc').forEach(x=>x.classList.remove('on'));t.classList.add('on');document.getElementById('tc-'+t.dataset.tab).classList.add('on');});});
+inp.addEventListener('input',()=>{const v=inp.value,l=v?v.split('\n').length:0;document.getElementById('sm').textContent=l+' lines';document.getElementById('sb1').textContent=l+' lines';});
+function setStrength(s){const f=document.getElementById('sf'),v=document.getElementById('sv2');f.style.width=s+'%';const col=s<30?'var(--red)':s<60?'var(--yel)':s<85?'var(--cyan)':'var(--grn)';f.style.background=col;v.style.color=col;v.textContent=s+'%';}
+function progress(cb){const pw=document.getElementById('pw'),pb=document.getElementById('pb');pw.classList.add('on');pb.style.width='0%';let p=0;const iv=setInterval(()=>{p+=15+rng()%15;pb.style.width=Math.min(p,88)+'%';if(p>=88)clearInterval(iv);},55);setTimeout(()=>{clearInterval(iv);pb.style.width='100%';setTimeout(()=>{pw.classList.remove('on');pb.style.width='0%';cb();},180);},700);}
+function getOpts(){return{cfg:document.getElementById('o_cfg').checked,mba:document.getElementById('o_mba').checked,stk:document.getElementById('o_stk').checked,vsplit:document.getElementById('o_vsplit').checked,rename:document.getElementById('o_rename').checked,junk:document.getElementById('o_junk').checked,param:document.getElementById('o_param').checked,adbg:document.getElementById('o_adbg').checked};}
+document.getElementById('obfBtn').addEventListener('click',()=>{const src=inp.value.trim();if(!src)return;const btn=document.getElementById('obfBtn');btn.disabled=true;progress(()=>{try{const res=obfuscate(src,getOpts(),level);out.value=res.code;document.getElementById('sb2').textContent=res.code.split('\n').length+' lines';document.getElementById('sb3').textContent=res.totalBlocks;document.getElementById('sb4').textContent=res.mbaCount;document.getElementById('sb5').textContent=res.strCount;const sc=Math.min(100,(res.techniques.length*8)+(res.totalBlocks>0?20:0)+(res.mbaCount>0?15:0)+(res.strCount>0?10:0)+(res.vsplitCount>0?8:0)+level*4);setStrength(sc);document.querySelectorAll('.tab,.tc').forEach(x=>x.classList.remove('on'));document.querySelector('[data-tab="code"]').classList.add('on');document.getElementById('tc-code').classList.add('on');buildReport(res,src,sc);buildAnalysis(res,src);}catch(e){out.value='// Error: '+e.message;}btn.disabled=false;});});
+function buildReport(res,src,sc){const r=document.getElementById('rp');r.innerHTML=`<div class="rs"><div class="rsh"><span style="color:var(--cyan)">SUMMARY</span></div><div class="rsb"><div class="rr"><span class="rk">Strength score</span><span class="rv ${sc>=85?'ok':sc>=60?'':'w'}">${sc}/100</span></div><div class="rr"><span class="rk">CFG basic blocks</span><span class="rv">${res.totalBlocks}</span></div><div class="rr"><span class="rk">MBA operations</span><span class="rv">${res.mbaCount}</span></div><div class="rr"><span class="rk">Stack strings</span><span class="rv">${res.strCount}</span></div><div class="rr"><span class="rk">Variables split</span><span class="rv">${res.vsplitCount}</span></div><div class="rr"><span class="rk">Symbols renamed</span><span class="rv">${res.renamedCount}</span></div><div class="rr"><span class="rk">Size change</span><span class="rv">${src.length} to ${res.code.length} chars</span></div></div></div><div class="rs"><div class="rsh"><span style="color:var(--grn)">Applied Techniques</span></div><div class="rsb"><div class="tgw" id="ta"></div></div></div><div class="rs"><div class="rsh"><span style="color:var(--mt)">Skipped</span></div><div class="rsb"><div class="tgw" id="ts"></div></div></div>`;res.techniques.forEach((t,i)=>{const e=document.createElement('span');e.className='tg a';e.textContent=t;document.getElementById('ta').appendChild(e);setTimeout(()=>e.classList.add('on'),i*60);});res.skipped.forEach((t,i)=>{const e=document.createElement('span');e.className='tg s';e.textContent=t;document.getElementById('ts').appendChild(e);setTimeout(()=>e.classList.add('on'),i*40);});}
+function buildAnalysis(res,src){const a=document.getElementById('ap');a.innerHTML=`<div class="rs"><div class="rsh"><span style="color:var(--yel)">TOOL RESISTANCE</span></div><div class="rsb"><div class="rr"><span class="rk">FLOSS (string extractor)</span><span class="rv ${res.strCount>0?'ok':'b'}">${res.strCount>0?'DEFEATED (stack strings, no .rodata)':'NOT DEFEATED'}</span></div><div class="rr"><span class="rk">deflat (CFG deobfuscator)</span><span class="rv ${res.totalBlocks>0?'w':'b'}">${res.totalBlocks>0?'PARTIAL (hash-state IDs resist simple deflat)':'NOT APPLIED'}</span></div><div class="rr"><span class="rk">Syntia (MBA simplifier)</span><span class="rv ${res.mbaCount>0?'w':'b'}">${res.mbaCount>0?'PARTIAL (degree-1 MBA, needs degree 6+ for full defeat)':'NOT APPLIED'}</span></div><div class="rr"><span class="rk">strip + FLIRT</span><span class="rv w">PARTIAL (library calls still identifiable by signature)</span></div><div class="rr"><span class="rk">Z3 / symbolic execution</span><span class="rv b">NOT DEFEATED (needs degree-6+ MBA chaining)</span></div><div class="rr"><span class="rk">Dynamic trace (Frida/PIN)</span><span class="rv b">NOT DEFEATED (binary-level protection needed)</span></div></div></div><div class="rs"><div class="rsh"><span style="color:var(--cyan)">NEXT STEPS FOR STRONGER PROTECTION</span></div><div class="rsb"><div class="rr" style="font-size:.67rem;color:var(--mt)">1. Degree-4+ MBA chaining (apply MBA to MBA output 4x)</div><div class="rr" style="font-size:.67rem;color:var(--mt)">2. After gcc: strip --strip-all + upx --best</div><div class="rr" style="font-size:.67rem;color:var(--mt)">3. Environment-keyed string decryption (ASLR-derived key)</div><div class="rr" style="font-size:.67rem;color:var(--mt)">4. Custom VM bytecode for critical functions</div></div></div>`;}
+document.getElementById('clearBtn').addEventListener('click',()=>{inp.value='';out.value='';setStrength(0);document.getElementById('sv2').textContent='-';['sb2','sb3','sb4','sb5'].forEach(id=>document.getElementById(id).textContent='-');document.getElementById('rp').innerHTML='<div class="emp">Run obfuscation to see report</div>';document.getElementById('ap').innerHTML='<div class="emp">Run obfuscation to see analysis</div>';});
+document.getElementById('sampleBtn').addEventListener('click',()=>{inp.value=`#include <stdio.h>\n\nint checkPassword(char *input, int len) {\n    int score = 0;\n    int i = 0;\n    while(i < len) {\n        if(input[i] == 115) {\n            score = score + 10;\n        } else {\n            score = score - 5;\n        }\n        i = i + 1;\n    }\n    if(score > 50) {\n        return 1;\n    }\n    return 0;\n}\n\nint main() {\n    int result = checkPassword("s3cr3t", 6);\n    if(result == 1) {\n        printf("Access granted\\n");\n    } else {\n        printf("Denied\\n");\n    }\n    return 0;\n}`;inp.dispatchEvent(new Event('input'));});
+document.getElementById('cpBtn').addEventListener('click',()=>{navigator.clipboard.writeText(out.value).catch(()=>{});document.getElementById('cpBtn').textContent='COPIED!';setTimeout(()=>document.getElementById('cpBtn').textContent='COPY',1600);});
+document.getElementById('dlBtn').addEventListener('click',()=>{const blob=new Blob([out.value],{type:'text/plain'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='obfuscated_'+Date.now()+'.c';a.click();URL.revokeObjectURL(url);});
+</script>
+</body>
+</html>

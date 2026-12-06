@@ -1,0 +1,21 @@
+{
+  "name": "c-obfuscator-pro",
+  "version": "1.0.0",
+  "description": "C source code obfuscator - CFG flattening, MBA, stack strings, variable splitting",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "multer": "^1.4.5-lts.1",
+    "tree-sitter": "^0.25.1",
+    "tree-sitter-c": "^0.24.1"
+  },
+  "allowScripts": {
+    "tree-sitter@0.25.1": true,
+    "tree-sitter-c@0.24.1": true
+  }
+}
