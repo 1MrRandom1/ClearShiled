@@ -70,7 +70,7 @@ function encodeConstants(src, density = 0.65) {
     }
 
     const encoded = line.replace(
-      /\b(0x[0-9a-fA-F]+|[1-9][0-9]*)\b(?![UuLlxX])/g,
+      /(?<!\.)\b(0x[0-9a-fA-F]+|[1-9][0-9]*)\b(?![UuLlxX.e])/gi,
       (m, _1, offset, full) => {
         // Skip if we are inside square brackets (array dimension / index)
         const prefix      = full.slice(0, offset);
@@ -80,7 +80,7 @@ function encodeConstants(src, density = 0.65) {
 
         const val = m.startsWith('0x') ? parseInt(m, 16) : parseInt(m, 10);
         if (val <= 1 || val > 0xFFFF)        return m;  // skip 0, 1, large
-        if (Math.random() > density)          return m;  // probabilistic
+        if ((rng() / 0x100000000) > density)   return m;  // probabilistic
 
         count++;
         return encodeOne(val);

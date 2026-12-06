@@ -93,6 +93,25 @@ function getOptions() {
     const input = document.getElementById(`opt-${name}`);
     if (input) options[name] = input.checked;
   });
+
+  // 2.1 advanced options
+  const strategyEl = document.getElementById('opt-cfg-strategy');
+  if (strategyEl && strategyEl.value) options.cfgStrategy = strategyEl.value;
+
+  const strDegEl = document.getElementById('opt-str-degree');
+  if (strDegEl && strDegEl.value) options.strDegree = parseInt(strDegEl.value, 10);
+
+  const seedEl = document.getElementById('opt-seed');
+  if (seedEl && seedEl.value.trim()) {
+    const sv = seedEl.value.trim();
+    options.seed = /^\d+$/.test(sv) ? parseInt(sv, 10) : sv;
+  }
+
+  const fnPolicyEl = document.getElementById('opt-fn-policy');
+  if (fnPolicyEl && fnPolicyEl.value.trim()) {
+    try { options.functionPolicies = JSON.parse(fnPolicyEl.value.trim()); } catch (_) {}
+  }
+
   return options;
 }
 
@@ -165,6 +184,34 @@ function renderResult(data) {
   }));
   techList.textContent = Array.isArray(data.techniques) && data.techniques.length
     ? `Applied: ${data.techniques.map(item => String(item).split('—')[0].trim()).join(' · ')}` : '';
+
+  // 2.1: build metadata
+  const buildMetaEl  = document.getElementById('build-meta');
+  const buildSeedRow = document.getElementById('build-seed-row');
+  const cfgStratRow  = document.getElementById('cfg-strategy-row');
+  const perfnDetails = document.getElementById('perfn-details');
+  const perfnData    = document.getElementById('perfn-data');
+
+  const meta = data.meta || {};
+  if (meta.buildSeed !== null && meta.buildSeed !== undefined) {
+    buildSeedRow.textContent = `Build seed: ${meta.buildSeed}`;
+    buildMetaEl.style.display = '';
+  } else {
+    buildSeedRow.textContent = 'Build seed: random';
+    buildMetaEl.style.display = '';
+  }
+
+  if (meta.perFunction && Object.keys(meta.perFunction).length > 0) {
+    const cfgStrategies = data.stats && data.stats.cfgStrategies;
+    if (cfgStrategies) {
+      const used = Object.entries(cfgStrategies).filter(([,v])=>v>0).map(([k,v])=>`${k}×${v}`).join(' + ');
+      cfgStratRow.textContent = `CFG strategies: ${used || 'A×0'}`;
+    }
+    perfnData.textContent = JSON.stringify(meta.perFunction, null, 2);
+    perfnDetails.style.display = '';
+  } else {
+    perfnDetails.style.display = 'none';
+  }
 
   const compile = data.compile;
   compileEl.className = 'compile-badge';

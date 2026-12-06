@@ -3,6 +3,21 @@
 
 let _seed = Date.now();
 
+// Set a deterministic seed for reproducible builds (ClearShield 2.1).
+// Pass a 32-bit integer or a string (hashed to uint32).
+function seedWith(s) {
+  if (typeof s === 'string') {
+    // FNV-1a-32 of the string — deterministic across calls
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    }
+    _seed = h;
+  } else {
+    _seed = (s >>> 0) || 1;
+  }
+}
+
 function reseed() { _seed = Date.now() ^ (Math.random() * 0xFFFFFF | 0); }
 
 function rng() {
@@ -86,4 +101,4 @@ function findFunctions(src) {
   return fns;
 }
 
-module.exports = { reseed, rng, rh, rs, stateId, matchBrace, matchParen, stripComments, findFunctions };
+module.exports = { reseed, seedWith, rng, rh, rs, stateId, matchBrace, matchParen, stripComments, findFunctions };

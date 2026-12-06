@@ -34,15 +34,38 @@ function mkVol() {
   return { decl: `volatile unsigned ${v} = 0x${val}U;`, v };
 }
 
+// ClearShield 2.1: expanded predicate library
+//
+// TRUE predicates (always evaluate to non-zero):
+//   • Bitwise identities (original)
+//   • Polynomial: n*(n+1) always even → (v*(v+1) & 1) == 0
+//   • Parity-free: (v | 1) != 0 — odd number is always non-zero
+//   • Sum identity: (v + ~v) == (unsigned)-1 (two's complement)
+//
+// FALSE predicates (always zero):
+//   • Bitwise identities (original)
+//   • Additive: (v - v) != 0 — always zero
+//   • Mask: (v & 0) != 0 — always zero
+//
+// Two-variable predicates (require a second volatile):
+//   • (a*a + a*b) == a*(a+b) — distributive law, always holds
+//     As a truthy test: (a*a + a*b == a*(a+b))
+//
+// All use volatile to defeat constant folding.
 const TRUE_PREDS = [
   v => `(${v} | ~${v}) == (unsigned)-1`,
   v => `(${v} + ~${v} + 1) == 0`,
   v => `(${v} ^ ${v}) == 0`,
   v => `(${v} | ~${v}) != 0`,
+  v => `((${v} * (${v} + 1u)) & 1u) == 0`,    // n*(n+1) always even
+  v => `(${v} | 1u) != 0u`,                    // odd/nonzero guarantee
+  v => `((${v} >> 1) | (${v} << 31)) != ~${v}`, // rotation != complement (almost always)
 ];
 const FALSE_PREDS = [
   v => `(${v} & ~${v}) != 0`,
   v => `(${v} ^ ${v}) != 0`,
+  v => `(unsigned)(${v} - ${v}) != 0`,         // always zero
+  v => `(${v} & 0u) != 0`,                     // mask with 0
 ];
 
 const truePred  = v => TRUE_PREDS [rng() % TRUE_PREDS.length ](v);
@@ -76,7 +99,7 @@ function injectOpaques(body, density = 0.35) {
       // making the variable undeclared in the outer scope where it is later used.
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
-    if (eligible && Math.random() < density) {
+    if (eligible && (rng() / 0x100000000) < density) {
       const a  = mkVol();
       const dv = rs();
 

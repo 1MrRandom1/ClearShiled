@@ -25,7 +25,9 @@ const { rs, rng } = require('./utils');
 // Perturb a statement for the dead branch: replace integer constants with
 // slightly different values so it looks like a real alternate computation.
 function perturbConsts(stmt) {
-  return stmt.replace(/\b([2-9][0-9]*|[1-9][0-9]+)\b/g, (m) => {
+  // (?<!\.) lookbehind prevents perturbing the decimal part of float literals (2.5 → 2.5)
+  // (?![.e]) lookahead prevents perturbing integers before decimal point or exponent
+  return stmt.replace(/(?<!\.)\b([2-9][0-9]*|[1-9][0-9]+)\b(?![.e])/g, (m) => {
     const v = parseInt(m, 10);
     return String(v + (rng() % 7) + 1);
   });
@@ -65,7 +67,7 @@ function injectBCF(body, density = 0.25) {
       // inside an opaque block scopes the declaration to that block.
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
-    if (eligible && Math.random() < density) {
+    if (eligible && (rng() / 0x100000000) < density) {
       const v   = rs();
       const val = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
 
