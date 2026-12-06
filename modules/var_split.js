@@ -26,11 +26,15 @@ const { rs, rng } = require('./utils');
 // If a variable appears in any of these forms we cannot replace it with (a ^ b).
 const COMPOUND_ASSIGN_RE = /\b([a-zA-Z_]\w*)\s*(\+\+|--|(?:\+=|-=|\*=|\/=|>>=|<<=|&=|\|=|\^=|%=))/g;
 const PRE_INCR_RE = /(\+\+|--)\s*([a-zA-Z_]\w*)/g;
+// Simple assignment lvalue: `name = expr` (not `==`, `!=`, `<=`, `>=`).
+// A split variable used here would emit `(a ^ b) = expr` which is invalid C.
+const SIMPLE_ASSIGN_LV_RE = /\b([a-zA-Z_]\w*)\s*=(?![=>])/g;
 
 function lvalueNames(src) {
   const names = new Set();
-  for (const m of src.matchAll(COMPOUND_ASSIGN_RE)) names.add(m[1]);
-  for (const m of src.matchAll(PRE_INCR_RE))         names.add(m[2]);
+  for (const m of src.matchAll(COMPOUND_ASSIGN_RE))   names.add(m[1]);
+  for (const m of src.matchAll(PRE_INCR_RE))           names.add(m[2]);
+  for (const m of src.matchAll(SIMPLE_ASSIGN_LV_RE))   names.add(m[1]);
   return names;
 }
 

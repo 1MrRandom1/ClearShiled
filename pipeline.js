@@ -1,31 +1,30 @@
 'use strict';
 // ── OBFUSCATION PIPELINE ─────────────────────────────────────────────────────
-// ClearShield 2.1  (2.0-compatible API: run(src, opts, level) still works)
+// ClearShield 2.2  (backwards-compatible API)
 //
 // Pipeline order:
-//   1.  Strip comments
+//   1.  Strip comments / parse annotations
 //   2.  Anti-debug header
 //   3.  Junk functions
 //   4.  XOR/multi-layer string encryption  (strenc2, degree=1/2/3)
 //   5.  Stack strings           (complement when XOR disabled)
-//   5b. Variable splitting      (BEFORE CFG — patterns need plain declarations)
-//   6.  Opaque predicates       (BEFORE CFG — injected into plain stmts)
-//   7.  CFG flattening          (multi-strategy A/B/C per 2.1)
+//   5b. Variable splitting      (BEFORE CFG)
+//   6.  Opaque predicates       (BEFORE CFG)
+//   7.  CFG flattening          (strategies A/B/C/D + block splitting in 2.2)
 //   8.  Bogus Control Flow
 //   9.  Indirect calls
-//  10.  MBA transforms          (multi-variant identities per 2.1)
+//  10.  MBA transforms          (registry-based multi-variant in 2.2)
 //  11.  Constant encoding
 //  12.  Symbol renaming
 //  13.  Whitespace compact      (MAX only)
 //
-// 2.1 additions:
-//   opts.seed             — integer or string; makes RNG deterministic (reproducible build)
-//   opts.cfgStrategy      — 'A'|'B'|'C'|'auto' (auto = random per function)
-//   opts.strDegree        — 1|2|3  — string encoding scheme (overrides level default)
-//   opts.functionPolicies — { fnName: 'max'|'standard'|'light'|'none' }
-//   opts.diversify        — false(default)/true — if true, reseed even when seed is set
-//   meta.perFunction      — per-function transform record
-//   meta.buildSeed        — seed used for this build
+// 2.2 additions over 2.1:
+//   opts.cfgStrategy      — 'D' added (triple XOR split)
+//   opts.splitBlocks      — true(default)/false — block splitting for denser CFG
+//   opts.maxStmtsPerBlock — int (default 3)
+//   opts.functionPolicies — now also supports 'strong' and 'critical' profiles
+//   source annotations    — // @cs:<policy> before a function definition
+//   meta.cfgMetrics       — per-function { originalBlocks, blocks, edges, cyclomatic }
 // ────────────────────────────────────────────────────────────────────────────
 
 const { reseed, seedWith, stripComments, findFunctions } = require('./modules/utils');
@@ -42,7 +41,7 @@ const { injectOpaques }      = require('./modules/opaque');
 const { injectBCF }          = require('./modules/bogus_cf');
 const { encodeConstants }    = require('./modules/const_encode');
 const { indirectCalls }      = require('./modules/indirect');
-const { resolvePolicy }      = require('./modules/policy');
+const { resolvePolicy, extractAnnotations } = require('./modules/policy');
 
 const DEFAULT_OPTS = {
   cfg:              true,
@@ -59,11 +58,13 @@ const DEFAULT_OPTS = {
   bcf:              true,
   indirect:         true,
   constenc:         true,
-  cfgStrategy:      'auto',  // 2.1: A|B|C|auto
+  cfgStrategy:      'auto',  // 2.1: A|B|C|auto; 2.2 adds D
   strDegree:        null,    // 2.1: null=level-derived, 1/2/3=explicit
   functionPolicies: null,    // 2.1: per-function overrides
   seed:             null,    // 2.1: deterministic seed
   diversify:        false,   // 2.1: re-randomize even when seed is set
+  splitBlocks:      true,    // 2.2: post-build block splitting
+  maxStmtsPerBlock: 3,       // 2.2: max stmts per block before splitting
 };
 
 function run(src, userOpts = {}, level = 2) {
@@ -78,7 +79,10 @@ function run(src, userOpts = {}, level = 2) {
     reseed();
     buildSeed = null;
   }
-  resetVariantIdx();  // reset MBA variant rotation for deterministic output
+  resetVariantIdx();
+
+  // ── 2.2: Extract annotations before stripping comments ──────────────────────
+  const annotations = extractAnnotations(src);
 
   // ── Level presets ────────────────────────────────────────────────────────────
   if (level === 1) {
@@ -93,11 +97,12 @@ function run(src, userOpts = {}, level = 2) {
   }
 
   const techniques   = [], skipped = [];
-  const perFunction  = {};  // 2.1: per-function transform record
+  const perFunction  = {};
+  const cfgMetrics   = {};  // 2.2: per-function CFG metrics
   const stats = {
     blocks: 0, mbaOps: 0, strings: 0, vsplit: 0,
     renamed: 0, opaques: 0, bcf: 0, indirect: 0, constEnc: 0,
-    cfgStrategies: { A: 0, B: 0, C: 0 },
+    cfgStrategies: { A: 0, B: 0, C: 0, D: 0 },
   };
   let strPreamble = '';
 
@@ -105,7 +110,7 @@ function run(src, userOpts = {}, level = 2) {
   let result = stripComments(src);
 
   // ── 2. Anti-debug header ────────────────────────────────────────────────────
-  let header = `/* [ClearShield 2.1 | CFG${opts.cfgStrategy !== 'A' ? '-multi' : ''} | ` +
+  let header = `/* [ClearShield 2.2 | CFG-${opts.cfgStrategy} | ` +
                `${new Date().toISOString().slice(0,10)}] */\n`;
   if (opts.adbg) {
     header += genAntiDebugHeader();
@@ -120,7 +125,6 @@ function run(src, userOpts = {}, level = 2) {
 
   // ── 4. String encryption ────────────────────────────────────────────────────
   if (opts.xor) {
-    // 2.1: degree selection — opts.strDegree overrides level default
     const deg = opts.strDegree !== null && opts.strDegree !== undefined
       ? opts.strDegree
       : (level >= 3 ? 2 : 1);
@@ -139,7 +143,7 @@ function run(src, userOpts = {}, level = 2) {
     techniques.push(`Stack string building — ${count} strings`);
   } else if (!opts.xor) skipped.push('Stack string building');
 
-  // ── 5b. Variable splitting (BEFORE CFG) ─────────────────────────────────────
+  // ── 5b. Variable splitting ───────────────────────────────────────────────────
   if (opts.vsplit) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
@@ -151,12 +155,12 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Variable splitting (no simple int literals found)');
   } else skipped.push('Variable splitting');
 
-  // ── 6. Opaque predicates (BEFORE CFG) ───────────────────────────────────────
+  // ── 6. Opaque predicates ─────────────────────────────────────────────────────
   if (opts.opaque) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       try {
-        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies);
+        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.opaque) return;
         const density = level >= 3 ? 0.5 : 0.3;
         const { result: r, injected } = injectOpaques(fn.body, density);
@@ -167,34 +171,46 @@ function run(src, userOpts = {}, level = 2) {
       } catch (_) {}
     });
     if (stats.opaques > 0)
-      techniques.push(`Opaque predicates — ${stats.opaques} (expanded predicate library in 2.1)`);
+      techniques.push(`Opaque predicates — ${stats.opaques}`);
     else skipped.push('Opaque predicates (no eligible statements)');
   } else skipped.push('Opaque predicates');
 
-  // ── 7. CFG flattening (multi-strategy in 2.1) ───────────────────────────────
+  // ── 7. CFG flattening ────────────────────────────────────────────────────────
   if (opts.cfg) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       if (fn.name === 'main' && level < 3) return;
       try {
-        const { level: fnLevel, opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies);
+        const { level: fnLevel, opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.cfg) return;
         const retType = fn.sig.split(fn.name)[0];
-        // 2.1: pass cfgStrategy so each function may use a different emitter
-        const flat = flattenCFG(fn.body, retType, { cfgStrategy: opts.cfgStrategy });
+        const flat = flattenCFG(fn.body, retType, {
+          cfgStrategy:      opts.cfgStrategy,
+          splitBlocks:      opts.splitBlocks,
+          maxStmtsPerBlock: opts.maxStmtsPerBlock,
+        });
         if (!flat) return;
         stats.blocks += flat.blockCount;
-        // Track which strategy was used (emitter_multi.js returns strategy in flat.strategy)
         if (flat.strategy && stats.cfgStrategies[flat.strategy] !== undefined)
           stats.cfgStrategies[flat.strategy]++;
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
-        perFunction[fn.name].cfgBlocks   = flat.blockCount;
-        perFunction[fn.name].cfgStrategy = flat.strategy || 'A';
+        perFunction[fn.name].cfgBlocks         = flat.blockCount;
+        perFunction[fn.name].cfgStrategy       = flat.strategy || 'A';
+        perFunction[fn.name].cfgOriginalBlocks = flat.originalBlockCount;
+        perFunction[fn.name].cfgEdges          = flat.edgeCount;
+        perFunction[fn.name].cfgCyclomatic     = flat.cyclomaticComplexity;
+        cfgMetrics[fn.name] = {
+          originalBlocks:      flat.originalBlockCount,
+          blocks:              flat.blockCount,
+          edges:               flat.edgeCount,
+          cyclomaticComplexity: flat.cyclomaticComplexity,
+          strategy:            flat.strategy,
+        };
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + flat.code + '\n}\n' + result.slice(fn.end + 1);
       } catch (_) {}
     });
     const strategyStr = Object.entries(stats.cfgStrategies)
-      .filter(([,v]) => v > 0).map(([k,v]) => `${k}×${v}`).join('+') || 'A';
+      .filter(([,v]) => v > 0).map(([k,v]) => `${k}×${v}`).join('+') || 'none';
     techniques.push(`CFG flattening — ${stats.blocks} blocks, strategies: ${strategyStr}`);
   } else skipped.push('CFG flattening');
 
@@ -203,7 +219,7 @@ function run(src, userOpts = {}, level = 2) {
     const fns = findFunctions(result);
     [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
       try {
-        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies);
+        const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.bcf) return;
         const density = level >= 3 ? 0.35 : 0.2;
         const { result: r, injected } = injectBCF(fn.body, density);
@@ -232,7 +248,7 @@ function run(src, userOpts = {}, level = 2) {
     const deg = opts.mba_degree || 2;
     const { result: r, opsCount } = applyMBA(result, deg);
     result = r; stats.mbaOps = opsCount;
-    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg}, multi-variant identities`);
+    techniques.push(`MBA transforms — ${opsCount} ops, degree-${deg}, registry-based identities`);
   } else skipped.push('MBA transforms');
 
   // ── 11. Constant encoding ─────────────────────────────────────────────────────
@@ -244,7 +260,6 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Constant encoding (no eligible literals)');
   } else skipped.push('Constant encoding');
 
-  // Inject decode preamble before rename
   if (strPreamble) result = strPreamble + result;
 
   // ── 12. Symbol renaming ───────────────────────────────────────────────────────
@@ -254,7 +269,7 @@ function run(src, userOpts = {}, level = 2) {
     techniques.push(`Symbol renaming — ${count} identifiers`);
   } else skipped.push('Symbol renaming');
 
-  // ── 13. Whitespace compact (MAX only) ─────────────────────────────────────────
+  // ── 13. Whitespace compact ────────────────────────────────────────────────────
   if (level >= 3) {
     result = result.split('\n').map(l => l.trimEnd()).filter(l => l.trim() !== '').join('\n');
   }
@@ -287,7 +302,9 @@ function run(src, userOpts = {}, level = 2) {
       timestamp:   new Date().toISOString(),
       buildSeed,
       perFunction,
-      version: '2.1',
+      cfgMetrics,
+      annotations,
+      version: '2.2',
     }
   };
 }

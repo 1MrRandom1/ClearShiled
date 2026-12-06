@@ -15,7 +15,7 @@
 // References: Zhou, Main, Gu, Johnson 2007 "Information Hiding in Software
 // with Mixed Boolean-Arithmetic Transforms"
 
-// ClearShield 2.1: multiple identity variants per operator.
+// ClearShield 2.2: identities sourced from registry.js for extensibility.
 // Each entry in the array is an equivalent identity; one is chosen at random
 // per substitution site via mbaSub() (which picks based on the caller's rng).
 //
@@ -35,36 +35,18 @@
 // All intermediate arithmetic uses unsigned casts (C11 §6.2.5p9: unsigned wraps → no UB).
 // Final (int) cast converts the bit pattern back to signed on two's-complement platforms.
 
-const _VARIANTS = {
-  '+': [
-    (a, b) => `(int)((unsigned)(${a}) ^ (unsigned)(${b})) + (int)(2u * ((unsigned)(${a}) & (unsigned)(${b})))`,
-    (a, b) => `(int)((unsigned)(${a}) | (unsigned)(${b})) + (int)((unsigned)(${a}) & (unsigned)(${b}))`,
-    (a, b) => `(int)(~(~(unsigned)(${a}) - (unsigned)(${b})))`,
-  ],
-  '-': [
-    (a, b) => `(int)((unsigned)(${a}) ^ ~(unsigned)(${b})) + (int)(2u * ((unsigned)(${a}) & ~(unsigned)(${b}))) + 1`,
-    (a, b) => `(int)(~(~(unsigned)(${a}) + (unsigned)(${b})))`,
-  ],
-  '|': [
-    (a, b) => `((${a}) ^ (${b})) + ((${a}) & (${b}))`,
-    (a, b) => `(int)(~(~(unsigned)(${a}) & ~(unsigned)(${b})))`,
-  ],
-  '^': [
-    (a, b) => `(int)((unsigned)(${a}) + (unsigned)(${b})) - (int)(2u * ((unsigned)(${a}) & (unsigned)(${b})))`,
-    (a, b) => `(int)((unsigned)(${a}) | (unsigned)(${b})) - (int)((unsigned)(${a}) & (unsigned)(${b}))`,
-  ],
-  '&': [
-    (a, b) => `(int)((unsigned)(${a}) + (unsigned)(${b})) - (int)((unsigned)(${a}) | (unsigned)(${b}))`,
-    (a, b) => `(int)(~(~(unsigned)(${a}) | ~(unsigned)(${b})))`,
-  ],
-};
+// Source variants from registry for extensibility
+const { getVariants } = require('./registry');
+
+// Build _VARIANTS lazily from registry (supports dynamic registration)
+function _getVariants(op) { return getVariants(op); }
 
 // _variantIdx is incremented by mbaSub to pick different variants at each call site.
 let _variantIdx = 0;
 
 function mbaSub(op, a, b) {
-  const variants = _VARIANTS[op];
-  if (!variants) return null;
+  const variants = _getVariants(op);
+  if (!variants || variants.length === 0) return null;
   _variantIdx++;
   return variants[_variantIdx % variants.length](a, b);
 }

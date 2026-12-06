@@ -13,6 +13,17 @@
 
 const { rng } = require('../utils');
 
+// 2.2: Derive a content-based key contribution from string bytes.
+// XOR-ed with rng() output so each string gets a key tied to its content
+// even if the PRNG state is the same across builds.
+function contentHash(bytes) {
+  let h = 0x811c9dc5 >>> 0;
+  for (const b of bytes) {
+    h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  }
+  return h & 0xFF;
+}
+
 function encryptBytes(plainBytes, baseKey, degree, twist) {
   return plainBytes.map((b, i) => {
     const k = (degree >= 2 && twist)
@@ -41,6 +52,9 @@ function encryptScheme3(plainBytes, baseKey, twist, addKey) {
 // Generate a static C decode function.
 // degree: 1 = plain XOR; 2 = additive-roll XOR (scheme 2); 3 = two-layer (scheme 3)
 function genDecoder(id, plainBytes, baseKey, degree = 1) {
+  // 2.2: mix content hash into baseKey for per-string key diversification
+  baseKey = (baseKey ^ contentHash(plainBytes)) & 0xFF;
+  if (baseKey === 0) baseKey = 0x37; // avoid all-zero key
   const N     = plainBytes.length;
   const twist = ((rng() % 29) | 1);  // random odd 1..29
   const fnName = `_cs_dec${id}`;

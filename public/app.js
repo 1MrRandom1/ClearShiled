@@ -112,6 +112,16 @@ function getOptions() {
     try { options.functionPolicies = JSON.parse(fnPolicyEl.value.trim()); } catch (_) {}
   }
 
+  // 2.2 advanced options
+  const splitEl = document.getElementById('opt-split-blocks');
+  if (splitEl) options.splitBlocks = splitEl.value !== '0';
+
+  const maxStmtsEl = document.getElementById('opt-max-stmts');
+  if (maxStmtsEl && maxStmtsEl.value.trim()) {
+    const v = parseInt(maxStmtsEl.value.trim(), 10);
+    if (v >= 1 && v <= 10) options.maxStmtsPerBlock = v;
+  }
+
   return options;
 }
 
@@ -205,12 +215,22 @@ function renderResult(data) {
     const cfgStrategies = data.stats && data.stats.cfgStrategies;
     if (cfgStrategies) {
       const used = Object.entries(cfgStrategies).filter(([,v])=>v>0).map(([k,v])=>`${k}×${v}`).join(' + ');
-      cfgStratRow.textContent = `CFG strategies: ${used || 'A×0'}`;
+      cfgStratRow.textContent = `CFG strategies: ${used || 'none'}`;
     }
     perfnData.textContent = JSON.stringify(meta.perFunction, null, 2);
     perfnDetails.style.display = '';
   } else {
     perfnDetails.style.display = 'none';
+  }
+
+  // 2.2: CFG metrics summary
+  const cfgMetricsRow = document.getElementById('cfg-metrics-row');
+  if (cfgMetricsRow && meta.cfgMetrics && Object.keys(meta.cfgMetrics).length > 0) {
+    const fns = Object.keys(meta.cfgMetrics);
+    const totalEdges = fns.reduce((s,f) => s + (meta.cfgMetrics[f].edges || 0), 0);
+    const avgCyclo   = fns.reduce((s,f) => s + (meta.cfgMetrics[f].cyclomaticComplexity || 0), 0) / (fns.length || 1);
+    cfgMetricsRow.textContent = `CFG: ${totalEdges} edges, avg cyclomatic ${avgCyclo.toFixed(1)}`;
+    cfgMetricsRow.style.display = '';
   }
 
   const compile = data.compile;
@@ -287,6 +307,61 @@ binaryBtn.addEventListener('click', async () => {
     binaryBtn.disabled = false;
   } finally {
     binaryBtn.classList.remove('building');
+  }
+});
+
+// ── Benchmark ─────────────────────────────────────────────────────────────────
+document.getElementById('bench-btn').addEventListener('click', async () => {
+  const code = inputEl.value;
+  if (!code.trim()) {
+    showStatus('Add C code first before running the benchmark.', true);
+    return;
+  }
+  const benchBtn = document.getElementById('bench-btn');
+  const benchStatus = document.getElementById('bench-status');
+  const benchResults = document.getElementById('bench-results');
+  benchBtn.disabled = true;
+  benchBtn.textContent = 'Benchmarking…';
+  benchStatus.textContent = 'Running…';
+  benchStatus.className = 'compile-badge neutral';
+  benchResults.style.display = '';
+  try {
+    const response = await fetch('/api/benchmark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, label: lastFilename }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Benchmark failed.');
+
+    // Show HTML report in iframe
+    const iframe = document.getElementById('bench-iframe');
+    const doc = iframe.contentDocument || iframe.contentWindow.document;
+    doc.open(); doc.write(data.html || '<p>No report</p>'); doc.close();
+    iframe.style.height = Math.max(400, doc.documentElement.scrollHeight) + 'px';
+
+    // Show raw JSON
+    document.getElementById('bench-json').textContent = JSON.stringify(data, null, 2);
+    // Remove html from JSON display (too large)
+    const displayData = { ...data }; delete displayData.html;
+    document.getElementById('bench-json').textContent = JSON.stringify(displayData, null, 2);
+
+    const cmp = data.comparison;
+    if (cmp && cmp.status === 'measured') {
+      benchStatus.textContent = `+${cmp.instructionOverhead22}% instr`;
+      benchStatus.className = 'compile-badge ok';
+    } else {
+      benchStatus.textContent = cmp ? cmp.reason || 'partial' : 'done';
+      benchStatus.className = 'compile-badge warn';
+    }
+    benchResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    benchStatus.textContent = 'Failed';
+    benchStatus.className = 'compile-badge fail';
+    showStatus(err.message || 'Benchmark failed.', true);
+  } finally {
+    benchBtn.disabled = false;
+    benchBtn.innerHTML = '<span aria-hidden="true">▤</span> Run RE Benchmark <span class="button-arrow" aria-hidden="true">→</span>';
   }
 });
 
