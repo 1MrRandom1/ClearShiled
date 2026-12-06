@@ -26,45 +26,47 @@
 const { rng } = require('./utils');
 
 function encodeOne(val) {
-  const strategy = rng() % 5;
+  // For 32-bit values, only strategies that are safe at full range are allowed.
+  const is32 = val > 0xFFFF;
+  // Strategies 0 (XOR), 3 (3-way XOR), 4 (arith chain) work for any 32-bit val.
+  // Strategy 1 (add noise) works but intermediate sum may overflow—use unsigned OK.
+  // Strategy 2 (shift double) requires val ≤ 0x7FFF.
+  const strategy = is32 ? (rng() % 4) : (rng() % 5);
 
   if (strategy === 0) {
-    // XOR split: val = KEY ^ (val ^ KEY)
-    const key = (rng() % 0xFE) + 2;          // 2..255
-    const enc = (val ^ key) & 0xFFFFFFFF;
+    // XOR split: val = KEY ^ (val ^ KEY) — works for any 32-bit value
+    const key = ((rng() & 0xFFFF) | 2);         // 16-bit key ≥ 2
+    const enc = (val ^ key) >>> 0;
     return `(0x${key.toString(16).toUpperCase()}U ^ 0x${enc.toString(16).toUpperCase()}U)`;
 
   } else if (strategy === 1) {
-    // Add noise: (val + noise) - noise
-    const noise = (rng() % 0xFE) + 2;
-    const shifted = val + noise;
+    // Add noise: (val + noise) - noise — unsigned wraps correctly
+    const noise = ((rng() & 0xFFFF) | 2);
+    const shifted = (val + noise) >>> 0;
     return `((0x${shifted.toString(16).toUpperCase()}U - 0x${noise.toString(16).toUpperCase()}U))`;
 
   } else if (strategy === 2) {
-    // Shift double: (val * 2) >> 1  — only valid for val ≤ 0x7FFF
+    // Shift double: (val * 2) >> 1 — only valid for val ≤ 0x7FFF
     if (val > 0x7FFF) {
-      // Fall back to XOR split for large values
-      const key = (rng() % 0xFE) + 2;
-      const enc = (val ^ key) & 0xFFFFFFFF;
+      const key = ((rng() & 0xFFFF) | 2);
+      const enc = (val ^ key) >>> 0;
       return `(0x${key.toString(16).toUpperCase()}U ^ 0x${enc.toString(16).toUpperCase()}U)`;
     }
     const doubled = (val * 2) & 0xFFFF;
     return `((0x${doubled.toString(16).toUpperCase()}U >> 1))`;
 
   } else if (strategy === 3) {
-    // 3-way XOR: (A ^ B ^ C) where A ^ B ^ C = val
-    // XOR of values ≤ 0xFFFF stays ≤ 0xFFFF (no bit-width increase).
-    const A = rng() & 0xFFFF;
-    const B = rng() & 0xFFFF;
-    const C = val ^ A ^ B;        // C = val ^ A ^ B, so A ^ B ^ C = val
+    // 3-way XOR: (A ^ B ^ C) where A ^ B ^ C = val — works at any bit width
+    const A = rng() >>> 0;
+    const B = rng() >>> 0;
+    const C = (val ^ A ^ B) >>> 0;
     return `(0x${A.toString(16).toUpperCase()}U ^ 0x${B.toString(16).toUpperCase()}U ^ 0x${C.toString(16).toUpperCase()}U)`;
 
   } else {
-    // Arithmetic chain: (val + A + B) - A - B
-    // A, B ≤ 0xFFF keeps the intermediate sum within 17 bits (safe for unsigned).
-    const A = (rng() & 0xFFF) + 1;   // 1..4095
-    const B = (rng() & 0xFFF) + 1;   // 1..4095
-    const sum = val + A + B;          // ≤ 0xFFFF + 0xFFF + 0xFFF = 0x11FFD
+    // Arithmetic chain: (val + A + B) - A - B — unsigned wraps correctly mod 2^32
+    const A = (rng() & 0xFFF) + 1;
+    const B = (rng() & 0xFFF) + 1;
+    const sum = (val + A + B) >>> 0;
     return `((0x${sum.toString(16).toUpperCase()}U - 0x${A.toString(16).toUpperCase()}U - 0x${B.toString(16).toUpperCase()}U))`;
   }
 }
@@ -98,8 +100,8 @@ function encodeConstants(src, density = 0.65) {
         if (openBracks > closeBracks) return m;
 
         const val = m.startsWith('0x') ? parseInt(m, 16) : parseInt(m, 10);
-        if (val <= 1 || val > 0xFFFF)        return m;  // skip 0, 1, large
-        if ((rng() / 0x100000000) > density)   return m;  // probabilistic
+        if (val <= 1 || val > 0xFFFFFFFF)    return m;  // skip 0, 1, >32-bit
+        if ((rng() / 0x100000000) > density) return m;  // probabilistic
 
         count++;
         return encodeOne(val);
