@@ -20,24 +20,52 @@
 //   Stronger: use pointer-aliasing predicates (Barak 2001).
 // ────────────────────────────────────────────────────────────────────────────
 
-const { rs, rng } = require('./utils');
+const { rng } = require('./utils');
+const { TRUE_PREDS, TRUE_PREDS_2V, mkVol } = require('./opaque');
 
 // Perturb a statement for the dead branch: replace integer constants with
 // slightly different values so it looks like a real alternate computation.
 function perturbConsts(stmt) {
-  // (?<!\.) lookbehind prevents perturbing the decimal part of float literals (2.5 → 2.5)
-  // (?![.e]) lookahead prevents perturbing integers before decimal point or exponent
   return stmt.replace(/(?<!\.)\b([2-9][0-9]*|[1-9][0-9]+)\b(?![.e])/g, (m) => {
     const v = parseInt(m, 10);
     return String(v + (rng() % 7) + 1);
   });
 }
 
-// A statement is safe to clone if it has no function calls and no pointer
-// member access — otherwise the perturbed clone might have unpredictable
-// (though unreachable) semantics that trip strict compilers.
 function safeToClone(stmt) {
   return !/\w+\s*\(/.test(stmt) && !stmt.includes('->');
+}
+
+// Build a diverse always-true guard block. 25% of guards use two volatile
+// variables (TRUE_PREDS_2V); the rest draw from TRUE_PREDS.
+// This eliminates the uniform `v|~v` fingerprint that pattern-based
+// de-obfuscators grep for.
+function buildGuard(indent, trimmed, deadStmt) {
+  if ((rng() % 4) === 0) {
+    const a = mkVol(), b = mkVol();
+    const pred = TRUE_PREDS_2V[rng() % TRUE_PREDS_2V.length](a.v, b.v);
+    return [
+      `${indent}{ ${a.decl} ${b.decl}`,
+      `${indent}  if (${pred}) {`,
+      `${indent}    ${trimmed}`,
+      `${indent}  } else {`,
+      `${indent}    ${deadStmt}`,
+      `${indent}  }`,
+      `${indent}}`,
+    ];
+  } else {
+    const a = mkVol();
+    const pred = TRUE_PREDS[rng() % TRUE_PREDS.length](a.v);
+    return [
+      `${indent}{ ${a.decl}`,
+      `${indent}  if (${pred}) {`,
+      `${indent}    ${trimmed}`,
+      `${indent}  } else {`,
+      `${indent}    ${deadStmt}`,
+      `${indent}  }`,
+      `${indent}}`,
+    ];
+  }
 }
 
 // Wrap randomly-chosen executable statements in an always-true guard.
@@ -57,31 +85,17 @@ function injectBCF(body, density = 0.25) {
       trimmed.endsWith(';') &&
       !trimmed.startsWith('//') &&
       !trimmed.startsWith('#') &&
-      !trimmed.startsWith('{') &&        // skip compound statement openers (opaque/BCF lines)
-      !trimmed.startsWith('}') &&        // closing braces (e.g. "} while (...);") are not statements
+      !trimmed.startsWith('{') &&
+      !trimmed.startsWith('}') &&
       !trimmed.startsWith('case ') &&
       !trimmed.startsWith('default:') &&
       !/^(int|char|long|unsigned|float|double|void|short|struct|typedef)\b/.test(trimmed) &&
       !/^(volatile|static|extern|const|return|break|continue|switch|for|while|if)\b/.test(trimmed) &&
-      // Skip user-defined type declarations (e.g. "Point b = ...;") — wrapping them
-      // inside an opaque block scopes the declaration to that block.
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
     if (eligible && (rng() / 0x100000000) < density) {
-      const v   = rs();
-      const val = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
-
-      const deadStmt = safeToClone(trimmed)
-        ? perturbConsts(trimmed)
-        : '(void)0;';
-
-      out.push(`${indent}{ volatile unsigned ${v} = 0x${val}U;`);
-      out.push(`${indent}  if ((${v} | ~${v}) != 0U) {`);
-      out.push(`${indent}    ${trimmed}`);
-      out.push(`${indent}  } else {`);
-      out.push(`${indent}    ${deadStmt}`);
-      out.push(`${indent}  }`);
-      out.push(`${indent}}`);
+      const deadStmt = safeToClone(trimmed) ? perturbConsts(trimmed) : '(void)0;';
+      out.push(...buildGuard(indent, trimmed, deadStmt));
       injected++;
     } else {
       out.push(line);

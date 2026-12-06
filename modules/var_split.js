@@ -3,17 +3,20 @@
 // Reference: Collberg, Thomborson, Low (1997)
 //            "A Taxonomy of Obfuscating Transformations"
 //
-// Splits each integer variable into two variables whose XOR equals the original:
+// Splits each integer variable into THREE variables whose XOR equals the original:
 //   int x = 42;
-//   →  int _a3f2b1c4 = 42 ^ KEY;   (KEY is random per-run)
-//       int _d4e5f6a7 = KEY;
+//   →  int _a = 42 ^ K1 ^ K2;   (K1, K2 random per-run)
+//       int _b = K1;
+//       int _c = K2;
 //
-// Every use of x is replaced with (_a3f2b1c4 ^ _d4e5f6a7)
+// Every use of x is replaced with (_a ^ _b ^ _c)
 //
 // What this defeats:
 //   - Direct value tracing in decompiled output
-//   - Static constant propagation (KEY is runtime-determined from seed)
-//   - Data flow analysis (two independent variables instead of one)
+//   - Static constant propagation (K1, K2 are runtime-determined from seed)
+//   - Data flow analysis (three independent variables instead of one)
+//   - 3-share is harder to collapse than 2-share: decompiler must eliminate
+//     all three XOR inputs simultaneously
 //
 // Limitation: only handles simple int/long/unsigned declarations with
 //             integer literal initializers (e.g. int x = 5;)
@@ -62,18 +65,19 @@ function splitVariables(funcBody) {
       if (lvalues.has(name)) return m;
 
       const v = parseInt(val);
-      const a = rs(), b = rs();
-      const key = rng() & 0xFFFF;
-      const aVal = (v ^ key) >>> 0;
-      splitMap.set(name, { a, b, key, originalVal: v });
-      return `${type} ${a} = ${aVal}U; ${type} ${b} = ${key}U; /* split: ${name} */`;
+      const a = rs(), b = rs(), c = rs();
+      const K1 = rng() & 0xFFFF;
+      const K2 = rng() & 0xFFFF;
+      const aVal = (v ^ K1 ^ K2) >>> 0;
+      splitMap.set(name, { a, b, c });
+      return `${type} ${a} = ${aVal}U; ${type} ${b} = ${K1}U; ${type} ${c} = ${K2}U; /* split: ${name} */`;
     }
   );
 
-  // Replace all subsequent uses of split variables with (a ^ b)
-  splitMap.forEach(({ a, b }, name) => {
+  // Replace all subsequent uses of split variables with (a ^ b ^ c)
+  splitMap.forEach(({ a, b, c }, name) => {
     const re = new RegExp(`\\b${name}\\b`, 'g');
-    result = result.replace(re, `((${a}) ^ (${b}))`);
+    result = result.replace(re, `((${a}) ^ (${b}) ^ (${c}))`);
   });
 
   return { code: result, count: splitMap.size, splitMap };

@@ -87,7 +87,9 @@ function indirectCalls(src, includeStdlib = false) {
 
 // Simpler, safer variant: wraps each call in a local function pointer variable
 // on its own line. Only works for simple statement-level calls (not nested).
-function indirectCallsSimple(src) {
+// includeStdlib: at level 3 we also route stdlib calls (printf, malloc, …)
+// through local function pointers — breaks Ghidra's stdlib call recognition.
+function indirectCallsSimple(src, includeStdlib = false) {
   let count = 0;
   const lines = src.split('\n');
   const out   = [];
@@ -105,7 +107,8 @@ function indirectCallsSimple(src) {
       const isStdl = TARGETS.has(name);
       const isObf  = /^_[0-9a-f]{8}$/.test(name);
 
-      if (!isKw && !isType && !isStdl && !isObf) {
+      const shouldWrap = !isKw && !isType && !isObf && (!isStdl || includeStdlib);
+      if (shouldWrap) {
         const fp = rs();
         out.push(`${indent}__typeof__(&${name}) ${fp} = &${name};`);
         out.push(`${indent}${prefix}${fp}${callArgs};`);

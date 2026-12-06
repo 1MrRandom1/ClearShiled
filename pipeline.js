@@ -151,7 +151,7 @@ function run(src, userOpts = {}, level = 2) {
       stats.vsplit += count;
       result = result.slice(0, fn.start) + fn.sig + ' {\n' + code + '\n}\n' + result.slice(fn.end + 1);
     });
-    if (stats.vsplit > 0) techniques.push(`Variable splitting — ${stats.vsplit} vars → XOR pairs`);
+    if (stats.vsplit > 0) techniques.push(`Variable splitting — ${stats.vsplit} vars → 3-share XOR triples`);
     else skipped.push('Variable splitting (no simple int literals found)');
   } else skipped.push('Variable splitting');
 
@@ -245,7 +245,7 @@ function run(src, userOpts = {}, level = 2) {
 
   // ── 10. Indirect calls ────────────────────────────────────────────────────────
   if (opts.indirect) {
-    const { result: r, count } = indirectCalls(result);
+    const { result: r, count } = indirectCalls(result, level >= 3);
     result = r; stats.indirect = count;
     if (count > 0)
       techniques.push(`Indirect calls — ${count} calls via function pointers`);
