@@ -42,6 +42,7 @@ const { injectBCF }          = require('./modules/bogus_cf');
 const { encodeConstants }    = require('./modules/const_encode');
 const { indirectCalls }      = require('./modules/indirect');
 const { resolvePolicy, extractAnnotations } = require('./modules/policy');
+const { injectDeadLocals } = require('./modules/dead_code');
 
 const DEFAULT_OPTS = {
   cfg:              true,
@@ -265,6 +266,12 @@ function run(src, userOpts = {}, level = 2) {
   } else skipped.push('Constant encoding');
 
   if (strPreamble) result = strPreamble + result;
+
+  // ── 11b. Dead local variables (level 3 only) ─────────────────────────────────
+  if (level >= 3 && opts.junk) {
+    result = injectDeadLocals(result, 0.75);
+    techniques.push('Dead local variable injection');
+  }
 
   // ── 12. Symbol renaming ───────────────────────────────────────────────────────
   if (opts.rename) {
