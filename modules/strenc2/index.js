@@ -29,7 +29,10 @@ function xorStrings2(src, degree = 1) {
   for (const lit of literals) {
     const id      = rh(8);           // 8-hex-char unique ID
     const baseKey = rng() & 0xFF;    // random single-byte key
-    const { fnName, decl } = genDecoder(id, lit.bytes, baseKey, degree);
+    // At degree >= 2, mix all three schemes per-string for maximum variety.
+    // This prevents bulk de-obfuscation scripts that assume a single scheme.
+    const perStrDeg = degree >= 2 ? (1 + (rng() % 3)) : degree;
+    const { fnName, decl } = genDecoder(id, lit.bytes, baseKey, perStrDeg);
     decoderDecls.push(decl);
     edits.push({
       startByte: lit.startByte,
