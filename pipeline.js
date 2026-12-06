@@ -168,10 +168,15 @@ function run(src, userOpts = {}, level = 2) {
         const { level: fnLevel, opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.cfg) return;
         const retType = fn.sig.split(fn.name)[0];
+        // Stochastic block granularity: 1–5 stmts per block per function
+        // so each function has a different CFG density pattern.
+        const perFnMaxStmts = level >= 3
+          ? (1 + (rng() % 5))
+          : (opts.maxStmtsPerBlock || 3);
         const flat = flattenCFG(fn.body, retType, {
           cfgStrategy:      opts.cfgStrategy,
           splitBlocks:      opts.splitBlocks,
-          maxStmtsPerBlock: opts.maxStmtsPerBlock,
+          maxStmtsPerBlock: perFnMaxStmts,
         });
         if (!flat) return;
         stats.blocks += flat.blockCount;
