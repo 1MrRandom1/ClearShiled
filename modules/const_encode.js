@@ -5,12 +5,13 @@
 // Replaces integer literals with equivalent expressions evaluated at runtime
 // (with -O0) so the decompiled binary no longer shows the raw constant value.
 //
-// Five encoding strategies (chosen randomly per constant):
+// Six encoding strategies (chosen randomly per constant):
 //   0. XOR split:        val  →  (KEY ^ (val ^ KEY))
 //   1. Add noise:        val  →  ((val + N) - N)
 //   2. Shift double:     val  →  ((val << 1) >> 1)   [val ≤ 0x7FFF]
 //   3. 3-way XOR:        val  →  (A ^ B ^ C)          where A^B^C = val
 //   4. Arithmetic chain: val  →  ((val+A+B) - A - B)
+//   5. Modular inverse:  val  →  (enc * K_inv)        enc*K ≡ val (mod 2^32)
 //
 // Strategies 3 and 4 produce longer instruction sequences at -O0, increasing
 // the work needed to identify the original constant from disassembly.
@@ -25,13 +26,35 @@
 
 const { rng } = require('./utils');
 
+// Modular inverse of k mod 2^32 (k must be odd).
+// enc = val * K, decode = enc * K_inv  (product mod 2^32 = val)
+// The two multipliers look like arbitrary large constants in disassembly.
+function modInv32(k) {
+  let x = BigInt(k), m = 1n << 32n;
+  let a = x, b = m, t0 = 1n, t1 = 0n;
+  while (b > 0n) {
+    const q = a / b;
+    [a, b] = [b, a - q * b];
+    [t0, t1] = [t1, t0 - q * t1];
+  }
+  return Number(((t0 % m) + m) % m);
+}
+
+// Pool of odd multipliers with known inverses (precomputed for performance).
+// Using common multiplicative-hash constants for plausibility.
+const ODD_MULTIPLIERS = [
+  3, 5, 7, 9, 11, 13, 15, 17, 19, 23, 25, 27, 29, 31,
+  2654435761, 2246822519, 1664525, 1013904223, 1540483477,
+];
+
 function encodeOne(val) {
   // For 32-bit values, only strategies that are safe at full range are allowed.
   const is32 = val > 0xFFFF;
   // Strategies 0 (XOR), 3 (3-way XOR), 4 (arith chain) work for any 32-bit val.
   // Strategy 1 (add noise) works but intermediate sum may overflow—use unsigned OK.
   // Strategy 2 (shift double) requires val ≤ 0x7FFF.
-  const strategy = is32 ? (rng() % 4) : (rng() % 5);
+  // Strategy 5 (modular inverse): enc*inv ≡ val (mod 2^32)
+  const strategy = is32 ? (rng() % 5) : (rng() % 6);
 
   if (strategy === 0) {
     // XOR split: val = KEY ^ (val ^ KEY) — works for any 32-bit value
@@ -62,12 +85,21 @@ function encodeOne(val) {
     const C = (val ^ A ^ B) >>> 0;
     return `(0x${A.toString(16).toUpperCase()}U ^ 0x${B.toString(16).toUpperCase()}U ^ 0x${C.toString(16).toUpperCase()}U)`;
 
-  } else {
+  } else if (strategy === 4) {
     // Arithmetic chain: (val + A + B) - A - B — unsigned wraps correctly mod 2^32
     const A = (rng() & 0xFFF) + 1;
     const B = (rng() & 0xFFF) + 1;
     const sum = (val + A + B) >>> 0;
     return `((0x${sum.toString(16).toUpperCase()}U - 0x${A.toString(16).toUpperCase()}U - 0x${B.toString(16).toUpperCase()}U))`;
+
+  } else {
+    // Modular inverse: (enc_literal * K_INV) mod 2^32 = val
+    // enc = val * K mod 2^32; decode uses K_INV = K^-1 mod 2^32.
+    // The two multiplier constants look unrelated in disassembly.
+    const K = ODD_MULTIPLIERS[rng() % ODD_MULTIPLIERS.length];
+    const enc = Number((BigInt(val) * BigInt(K)) & 0xFFFFFFFFn);
+    const inv = modInv32(K);
+    return `(0x${enc.toString(16).toUpperCase()}U * 0x${inv.toString(16).toUpperCase()}U)`;
   }
 }
 
