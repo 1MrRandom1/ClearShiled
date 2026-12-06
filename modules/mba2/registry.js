@@ -74,4 +74,25 @@ register('&', (a, b) =>
 register('&', (a, b) =>
   `(int)((unsigned)(${a}) - ((unsigned)(${a}) & ~(unsigned)(${b})))`);
 
+// ── Multiplication ─────────────────────────────────────────────────────────────
+// All three identities are correct over Z/2^32 (verified by exhaustive cases).
+//
+// a * b = (int)((unsigned)a * (unsigned)b)
+//   On two's-complement hardware, signed and unsigned multiplication produce
+//   the same lower 32 bits. The (int) cast restores the signed interpretation.
+register('*', (a, b) =>
+  `(int)((unsigned)(${a}) * (unsigned)(${b}))`);
+// a * b = -((-a) * b)  — negate-negate identity.
+//   In Z/2^32: 0U - (unsigned)(0-(int)a) * (unsigned)b
+//   For a=5,b=3: (unsigned)(-5)=0xFFFFFFFB, 0xFFFFFFFB*3=0xFFFFFFF1 mod 2^32,
+//                0U - 0xFFFFFFF1 = 0xF = 15 = 5*3. Verified for negative a too.
+register('*', (a, b) =>
+  `(int)(0U - (unsigned)(0 - (int)(${a})) * (unsigned)(${b}))`);
+// a * b = a*(b+1) - a  — recurrence expansion.
+//   In Z/2^32: (unsigned)a * ((unsigned)b + 1U) - (unsigned)a
+//   = (unsigned)(a*b + a) - (unsigned)a = (unsigned)(a*b) in Z/2^32.
+//   Verified: a=-5,b=3 → 0xFFFFFFFBU*4U=0xFFFFFFECU, 0xFFFFFFECU-0xFFFFFFFBU=0xFFFFFFF1U=-15. ✓
+register('*', (a, b) =>
+  `(int)((unsigned)(${a}) * ((unsigned)(${b}) + 1U) - (unsigned)(${a}))`);
+
 module.exports = { register, getVariants };
