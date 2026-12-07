@@ -27,41 +27,83 @@ function rn() {
 }
 
 const RESERVED = new Set([
-  // C keywords
+  // ── C89/C90 keywords ───────────────────────────────────────────────────────
   'auto','break','case','char','const','continue','default','do','double',
   'else','enum','extern','float','for','goto','if','inline','int','long',
   'register','return','short','signed','sizeof','static','struct','switch',
   'typedef','union','unsigned','void','volatile','while',
-  // Common identifiers
+  // ── C99 keywords ───────────────────────────────────────────────────────────
+  'restrict',
+  // ── C11 keywords (single-underscore, not caught by __ rule) ───────────────
+  '_Bool','_Complex','_Imaginary','_Noreturn','_Alignas','_Alignof',
+  '_Static_assert','_Thread_local','_Generic','_Atomic',
+  // ── Common identifiers ─────────────────────────────────────────────────────
   'main','NULL','EOF','TRUE','FALSE',
-  // stdio / stdlib
-  'printf','scanf','malloc','calloc','realloc','free','strlen','strcpy',
-  'strncpy','strcat','strncat','strcmp','strncmp','strchr','strrchr',
-  'sprintf','snprintf','fprintf','fscanf','fopen','fclose','fread','fwrite',
-  'feof','fseek','ftell','rewind','fflush','fgets','fputs','puts','gets',
-  'getchar','putchar','exit','abort','atexit','atoi','atof','atol',
-  'memcpy','memmove','memset','memcmp','abs','fabs','sqrt','pow',
-  'rand','srand','time','clock','FILE','size_t','ptrdiff_t',
-  // stdint
+  // ── stdbool.h (C99) ────────────────────────────────────────────────────────
+  'bool','true','false',
+  // ── stdio.h ────────────────────────────────────────────────────────────────
+  'printf','scanf','sscanf','malloc','calloc','realloc','free',
+  'strlen','strcpy','strncpy','strcat','strncat','strcmp','strncmp',
+  'strchr','strrchr','strstr','strtok','strdup','strndup',
+  'sprintf','snprintf','fprintf','fscanf','vprintf','vfprintf','vsprintf','vsnprintf',
+  'fopen','fclose','fread','fwrite','feof','ferror','clearerr',
+  'fseek','ftell','fgetpos','fsetpos','rewind','fflush',
+  'fgets','fputs','fgetc','fputc','puts','gets','getchar','putchar','ungetc',
+  'perror','remove','rename','tmpfile','tmpnam',
+  'exit','abort','atexit','_Exit',
+  'atoi','atof','atol','atoll',
+  'strtol','strtoul','strtoll','strtoull','strtod','strtof','strtold',
+  // ── stdlib.h / string.h helpers ────────────────────────────────────────────
+  'memcpy','memmove','memset','memcmp','memchr',
+  'abs','labs','llabs','div','ldiv','lldiv',
+  'rand','srand','system','getenv','bsearch','qsort',
+  // ── math.h ─────────────────────────────────────────────────────────────────
+  'fabs','sqrt','pow','exp','exp2','log','log2','log10','log1p','expm1',
+  'ceil','floor','round','trunc','fmod','remainder','fma',
+  'sin','cos','tan','asin','acos','atan','atan2',
+  'sinh','cosh','tanh','asinh','acosh','atanh',
+  'hypot','cbrt','ldexp','frexp','modf','scalbn','ilogb','logb',
+  'fmin','fmax','fdim','nan','isnan','isinf','isfinite','isnormal',
+  // ── time.h / assert.h / stdarg.h / stddef.h ────────────────────────────────
+  'time','clock','difftime','mktime','gmtime','localtime','strftime','asctime','ctime',
+  'assert','offsetof',
+  'va_list','va_start','va_end','va_arg','va_copy',
+  // ── Types: stddef.h / sys/types.h ──────────────────────────────────────────
+  'FILE','size_t','ssize_t','ptrdiff_t','off_t','wchar_t','wint_t',
+  'clock_t','time_t','div_t','ldiv_t',
+  // ── stdint.h fixed-width types (all lowercase — not caught by ALL_CAPS) ────
   'int8_t','int16_t','int32_t','int64_t',
   'uint8_t','uint16_t','uint32_t','uint64_t',
-  'intptr_t','uintptr_t',
-  // Windows API types
+  'int_least8_t','int_least16_t','int_least32_t','int_least64_t',
+  'uint_least8_t','uint_least16_t','uint_least32_t','uint_least64_t',
+  'int_fast8_t','int_fast16_t','int_fast32_t','int_fast64_t',
+  'uint_fast8_t','uint_fast16_t','uint_fast32_t','uint_fast64_t',
+  'intptr_t','uintptr_t','intmax_t','uintmax_t',
+  // ── ctype.h ────────────────────────────────────────────────────────────────
+  'isdigit','isxdigit','isalpha','isalnum','isupper','islower',
+  'isspace','ispunct','isprint','isgraph','iscntrl','isblank',
+  'toupper','tolower',
+  // ── POSIX unistd.h / fcntl.h ───────────────────────────────────────────────
+  'read','write','open','close','lseek','stat','fstat','lstat',
+  'mkdir','rmdir','unlink','rename','getcwd','chdir','getpid','getppid',
+  'access','dup','dup2','pipe','fork','execv','execvp','waitpid',
+  // ── Windows API types ──────────────────────────────────────────────────────
   'DWORD','BOOL','BYTE','WORD','LONG','ULONG','HANDLE','HWND','HDC',
   'HINSTANCE','HMODULE','LPSTR','LPCSTR','LPWSTR','LPCWSTR','WPARAM',
   'LPARAM','LRESULT','VOID','PVOID','LPVOID','WINAPI','CALLBACK','APIENTRY',
-  // Windows API functions commonly used
+  // ── Windows API functions ──────────────────────────────────────────────────
   'GetTickCount64','GetLocalTime','GetComputerNameA','GetUserNameA',
   'GlobalMemoryStatusEx','GetDiskFreeSpaceExA','EnumProcesses',
   'CreateThread','WaitForSingleObject','CloseHandle',
-  // Preprocessor
-  'include','define','undef','ifdef','ifndef','endif','elif','else',
+  // ── Preprocessor directive words ───────────────────────────────────────────
+  'include','define','undef','ifdef','ifndef','endif','elif',
   'pragma','error','warning','line',
-  // Common macros / stream names
+  // ── Standard streams / fd constants ────────────────────────────────────────
   'stderr','stdout','stdin','STDIN_FILENO','STDOUT_FILENO','STDERR_FILENO',
-  // GCC attribute names (appear inside __attribute__((...)))
+  // ── GCC attribute names (appear inside __attribute__((...))) ───────────────
   'used','noinline','noreturn','unused','packed','aligned','section',
   'visibility','deprecated','optimize','constructor','destructor',
+  'pure','const','weak','alias','format','fallthrough',
 ]);
 
 function shouldSkip(id) {

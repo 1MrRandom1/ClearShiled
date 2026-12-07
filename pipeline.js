@@ -99,9 +99,10 @@ function run(src, userOpts = {}, level = 2) {
     opts.mba_degree = 3 + (rng() % 4);
   }
 
-  const techniques   = [], skipped = [];
-  const perFunction  = {};
-  const cfgMetrics   = {};  // 2.2: per-function CFG metrics
+  const techniques        = [], skipped = [];
+  const transformWarnings = [];   // non-fatal per-function transform errors
+  const perFunction       = {};
+  const cfgMetrics        = {};   // 2.2: per-function CFG metrics
   const stats = {
     blocks: 0, mbaOps: 0, strings: 0, vsplit: 0,
     renamed: 0, opaques: 0, bcf: 0, indirect: 0, constEnc: 0,
@@ -196,7 +197,10 @@ function run(src, userOpts = {}, level = 2) {
           strategy:            flat.strategy,
         };
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + flat.code + '\n}\n' + result.slice(fn.end + 1);
-      } catch (_) {}
+      } catch (err) {
+        transformWarnings.push(`CFG/${fn.name}: ${err.message}`);
+        if (process.env.CS_DEBUG) console.error(`[ClearShield] CFG error in ${fn.name}:`, err);
+      }
     });
     const strategyStr = Object.entries(stats.cfgStrategies)
       .filter(([,v]) => v > 0).map(([k,v]) => `${k}×${v}`).join('+') || 'none';
@@ -225,7 +229,10 @@ function run(src, userOpts = {}, level = 2) {
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
         perFunction[fn.name].opaques = injected;
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
-      } catch (_) {}
+      } catch (err) {
+        transformWarnings.push(`opaque/${fn.name}: ${err.message}`);
+        if (process.env.CS_DEBUG) console.error(`[ClearShield] opaque error in ${fn.name}:`, err);
+      }
     });
     if (stats.opaques > 0)
       techniques.push(`Opaque predicates — ${stats.opaques}`);
@@ -245,7 +252,10 @@ function run(src, userOpts = {}, level = 2) {
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
         perFunction[fn.name].bcf = injected;
         result = result.slice(0, fn.start) + fn.sig + ' {\n' + r + '\n}\n' + result.slice(fn.end + 1);
-      } catch (_) {}
+      } catch (err) {
+        transformWarnings.push(`BCF/${fn.name}: ${err.message}`);
+        if (process.env.CS_DEBUG) console.error(`[ClearShield] BCF error in ${fn.name}:`, err);
+      }
     });
     if (stats.bcf > 0)
       techniques.push(`Bogus control flow — ${stats.bcf} dead branches`);
@@ -320,6 +330,7 @@ function run(src, userOpts = {}, level = 2) {
       perFunction,
       cfgMetrics,
       annotations,
+      transformWarnings,   // non-empty when a per-function pass threw; pipeline continued
       version: '2.2',
     }
   };
