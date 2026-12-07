@@ -18,9 +18,27 @@ const { execFile } = require('child_process');
 const ROOT    = path.join(__dirname, '..');
 const FIXDIR  = path.join(__dirname, 'fixtures');
 const VECDIR  = path.join(__dirname, 'vectors');
-const TMPDIR  = 'C:\\Temp';
-const GCC     = 'C:\\msys64\\mingw64\\bin\\gcc.exe';
-const GCC_ENV = { ...process.env, PATH: 'C:\\msys64\\mingw64\\bin;' + (process.env.PATH || '') };
+// Cross-platform GCC / temp-dir detection.
+// Priority: GCC env var → system gcc (Linux/macOS) → MinGW on Windows.
+const IS_WIN = process.platform === 'win32';
+const TMPDIR = (() => {
+  if (IS_WIN) return 'C:\\Temp';
+  const os = require('os');
+  return os.tmpdir();
+})();
+const GCC = (() => {
+  if (process.env.GCC) return process.env.GCC;
+  if (!IS_WIN) {
+    // Try to resolve 'gcc' from PATH
+    const { execSync } = require('child_process');
+    try { return execSync('which gcc', { encoding: 'utf8' }).trim(); } catch (_) {}
+    try { return execSync('which cc',  { encoding: 'utf8' }).trim(); } catch (_) {}
+  }
+  return 'C:\\msys64\\mingw64\\bin\\gcc.exe'; // Windows fallback
+})();
+const GCC_ENV = IS_WIN
+  ? { ...process.env, PATH: 'C:\\msys64\\mingw64\\bin;' + (process.env.PATH || '') }
+  : process.env;
 
 const { run: obfuscate } = require(path.join(ROOT, 'pipeline'));
 
@@ -32,7 +50,9 @@ const verbose = args.includes('--verbose') || args.includes('-v');
 
 let _seq = 0;
 function tmpFile(ext) {
-  return path.join(TMPDIR, `cs2_test_${Date.now()}_${++_seq}${ext}`);
+  // On Linux/macOS executables have no extension; use '' instead of '.exe'
+  const resolved = (ext === '.exe' && !IS_WIN) ? '' : ext;
+  return path.join(TMPDIR, `cs2_test_${Date.now()}_${++_seq}${resolved}`);
 }
 
 // Compile a C source string to an exe. Returns { ok, path, errors }.

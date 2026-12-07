@@ -14,22 +14,36 @@ const { stripBinary }       = require('./modules/binary/strip');
 const { packUPX }           = require('./modules/binary/upx');
 const { genRuntimeAntiDebug } = require('./modules/antidebug');
 
-const GCC_DIR = 'C:\\msys64\\mingw64\\bin';
-const GCC     = GCC_DIR + '\\gcc.exe';
+// Cross-platform GCC resolution.
+// Priority: GCC env var → system gcc (Linux/macOS) → MinGW on Windows.
+const IS_WIN   = process.platform === 'win32';
+const GCC_DIR  = IS_WIN ? 'C:\\msys64\\mingw64\\bin' : '';
+const GCC = (() => {
+  if (process.env.GCC) return process.env.GCC;
+  if (!IS_WIN) {
+    const { execSync } = require('child_process');
+    try { return execSync('which gcc', { encoding: 'utf8' }).trim(); } catch (_) {}
+    try { return execSync('which cc',  { encoding: 'utf8' }).trim(); } catch (_) {}
+    return 'gcc'; // let execFile resolve it from PATH
+  }
+  return GCC_DIR + '\\gcc.exe';
+})();
+const TMPDIR = IS_WIN ? 'C:\\Temp' : os.tmpdir();
 
 let _buildSeq = 0;
 
-// GCC needs its own bin dir on PATH to find DLLs (libstdc++, libgcc, etc.)
-const GCC_ENV = { ...process.env, PATH: GCC_DIR + ';' + (process.env.PATH || '') };
+// On Windows GCC needs its own bin dir on PATH to find DLLs.
+const GCC_ENV = IS_WIN
+  ? { ...process.env, PATH: GCC_DIR + ';' + (process.env.PATH || '') }
+  : process.env;
 
 // Returns { ok: bool, errors: string, warnings: string, duration_ms: number }
 function tryCompile(cSource) {
   return new Promise(resolve => {
-    // Use C:\Temp as working dir — MSYS2 gcc handles Windows absolute paths reliably
-    const tmpDir = 'C:\\Temp';
+    const tmpDir = TMPDIR;
     try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) {}
     const tmp = path.join(tmpDir, `obf_test_${Date.now()}_${++_buildSeq}.c`);
-    const out = tmp.replace('.c', '.exe');
+    const out = tmp.replace('.c', IS_WIN ? '.exe' : '');
     fs.writeFileSync(tmp, cSource, 'utf-8');
 
     const start = Date.now();
@@ -63,7 +77,7 @@ function tryCompile(cSource) {
 // GCC compile helper — returns a Promise<{ ok, errors, warnings }>
 function _compileToExe(srcText, outPath) {
   return new Promise(resolve => {
-    const tmpDir = 'C:\\Temp';
+    const tmpDir = TMPDIR;
     try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) {}
     const srcFile = path.join(tmpDir, `obf_src_${Date.now()}_${++_buildSeq}.c`);
     fs.writeFileSync(srcFile, srcText, 'utf-8');
@@ -93,10 +107,10 @@ function _compileToExe(srcText, outPath) {
 // Returns { ok, buffer: Buffer|null, errors, warnings, duration_ms, hardening }
 async function buildBinary(cSource, basename, opts = {}) {
   const bin = opts.binary;   // undefined when not explicitly requested
-  const tmpDir = 'C:\\Temp';
+  const tmpDir = TMPDIR;
   try { fs.mkdirSync(tmpDir, { recursive: true }); } catch (_) {}
   const id  = `${Date.now()}_${++_buildSeq}`;
-  const out = path.join(tmpDir, `obf_bin_${id}.exe`);
+  const out = path.join(tmpDir, `obf_bin_${id}${IS_WIN ? '.exe' : ''}`);
 
   const hardening = { stripped: false, upxPacked: false, upxSkipped: false, integrityActive: false };
   const start = Date.now();
@@ -124,7 +138,7 @@ async function buildBinary(cSource, basename, opts = {}) {
         const hash = fnv1aTextSection(out);
         if (hash !== 0) {
           const srcWithHash = substituteHash(finalSrc, hash);
-          const out2 = path.join(tmpDir, `obf_bin_${id}_v2.exe`);
+          const out2 = path.join(tmpDir, `obf_bin_${id}_v2${IS_WIN ? '.exe' : ''}`);
           const r2 = await _compileToExe(srcWithHash, out2);
           if (r2.ok) {
             try { fs.unlinkSync(out); } catch (_) {}
@@ -159,6 +173,13 @@ async function buildBinary(cSource, basename, opts = {}) {
 }
 
 function gccAvailable() {
+  if (!IS_WIN) {
+    // On Linux/macOS, trust that GCC resolved to something callable
+    try {
+      require('child_process').execFileSync(GCC, ['--version'], { stdio: 'pipe' });
+      return true;
+    } catch (_) { return false; }
+  }
   return fs.existsSync(GCC);
 }
 
