@@ -103,6 +103,34 @@ function encodeOne(val) {
   }
 }
 
+// Encode a 64-bit unsigned literal (BigInt) using one of three strategies.
+// All strategies produce a C expression of type unsigned long long.
+// XOR split covers the full 64-bit domain. Arithmetic chain uses mod-2^64 wrap.
+function encode64Bit(valBig) {
+  const MASK = (1n << 64n) - 1n;
+  const strategy = rng() % 3;
+
+  const rnd64 = () => ((BigInt(rng() >>> 0) << 32n) | BigInt(rng() >>> 0)) & MASK;
+  const hex64 = (n) => '0x' + n.toString(16).toUpperCase().padStart(16, '0') + 'ULL';
+
+  if (strategy === 0) {
+    // XOR split: val = KEY ^ ENC
+    const key = rnd64();
+    const enc = (valBig ^ key) & MASK;
+    return `(${hex64(key)} ^ ${hex64(enc)})`;
+  } else if (strategy === 1) {
+    // 3-way XOR: val = A ^ B ^ C
+    const A = rnd64(), B = rnd64();
+    const C = (valBig ^ A ^ B) & MASK;
+    return `(${hex64(A)} ^ ${hex64(B)} ^ ${hex64(C)})`;
+  } else {
+    // Arithmetic chain: (val + NOISE) - NOISE mod 2^64
+    const noise = rnd64();
+    const sum   = (valBig + noise) & MASK;
+    return `(${hex64(sum)} - ${hex64(noise)})`;
+  }
+}
+
 function encodeConstants(src, density = 0.65) {
   const lines = src.split('\n');
   const out   = [];
@@ -131,6 +159,12 @@ function encodeConstants(src, density = 0.65) {
         const closeBracks = (prefix.match(/\]/g) || []).length;
         if (openBracks > closeBracks) return m;
 
+        // Skip if this literal is the right operand (shift count) of << or >>.
+        // Encoded shift counts may evaluate to values >= 32 via GCC constant
+        // folding of multiply/XOR chains, triggering -Wshift-count-overflow.
+        const stripped = prefix.replace(/[\s()]+$/, '');
+        if (stripped.endsWith('>>') || stripped.endsWith('<<')) return m;
+
         const val = m.startsWith('0x') ? parseInt(m, 16) : parseInt(m, 10);
         if (val > 0xFFFFFFFF)                return m;  // skip >32-bit values
         if ((rng() / 0x100000000) > density) return m;  // probabilistic
@@ -147,7 +181,35 @@ function encodeConstants(src, density = 0.65) {
       }
     );
 
-    out.push(encoded);
+    // Second pass: 64-bit hex ULL literals (9–16 hex digits + ULL/ull suffix).
+    // The first pass already skips these (negative lookahead excludes U/L suffix),
+    // so this pass handles them independently.
+    const encoded64 = encoded.replace(
+      /\b(0x[0-9a-fA-F]{9,16})(U?LL?U?)\b/gi,
+      (m, hexPart, _suffix, offset, full) => {
+        const prefix = full.slice(0, offset);
+        // Skip preprocessor, case labels, format strings
+        if (prefix.trimStart().startsWith('#'))          return m;
+        if (/\bcase\s+$/.test(prefix))                   return m;
+        if (prefix.includes('%'))                        return m;
+        // Skip shift count positions
+        const stripped = prefix.replace(/[\s()]+$/, '');
+        if (stripped.endsWith('>>') || stripped.endsWith('<<')) return m;
+        // Skip array dimensions / indices
+        const ob = (prefix.match(/\[/g) || []).length;
+        const cb = (prefix.match(/\]/g) || []).length;
+        if (ob > cb) return m;
+
+        if ((rng() / 0x100000000) > density) return m;
+
+        let val;
+        try { val = BigInt(hexPart); } catch (_) { return m; }
+        count++;
+        return encode64Bit(val);
+      }
+    );
+
+    out.push(encoded64);
   }
 
   return { result: out.join('\n'), count };

@@ -98,6 +98,60 @@ register('&', (a, b) =>
 register('&', (a, b) =>
   `(int)((unsigned)(${a}) | (unsigned)(${b})) - (int)((unsigned)(${a}) ^ (unsigned)(${b}))`);
 
+// ── Addition — extra identities ───────────────────────────────────────────────
+// a + b = (a - ~b) - 1
+// Proof: ~b = -b-1 in two's complement → a - (~b) = a + b + 1 → minus 1 = a + b ✓
+register('+', (a, b) =>
+  `(int)((unsigned)(${a}) - ~(unsigned)(${b})) - 1`);
+// a + b = 2*(a|b) - (a^b)   [already in registry — adding a rotated form]
+// a + b = ((a & ~b) + (b & ~a) + 2*(a & b))
+// = (a ^ b) + 2*(a & b) — equivalent to identity 1 but written via masks
+register('+', (a, b) =>
+  `(int)(((unsigned)(${a}) & ~(unsigned)(${b})) + ((unsigned)(${b}) & ~(unsigned)(${a})) + 2U * ((unsigned)(${a}) & (unsigned)(${b})))`);
+
+// ── Subtraction — extra identities ────────────────────────────────────────────
+// a - b = (a ^ b) - 2*(~a & b)
+// Proof: a ^ b expands each differing bit; ~a & b gives bits in b not in a.
+// a=7(111),b=3(011): 4-0=4 ✓; a=5,b=3: 6-4=2 ✓; a=0,b=5: 5-10=-5 ✓
+register('-', (a, b) =>
+  `(int)((unsigned)(${a}) ^ (unsigned)(${b})) - (int)(2U * (~(unsigned)(${a}) & (unsigned)(${b})))`);
+// a - b = (a | ~b) + (a & ~b) + 1  — decomposition via ~b
+register('-', (a, b) =>
+  `(int)((unsigned)(${a}) | ~(unsigned)(${b})) + (int)((unsigned)(${a}) & ~(unsigned)(${b})) + 1`);
+
+// ── XOR — extra identities ────────────────────────────────────────────────────
+// a ^ b = (a | b) ^ (a & b)
+// Proof: union XOR intersection = symmetric difference = XOR ✓
+// a=5(101),b=3(011): 7^1=6=5^3 ✓
+register('^', (a, b) =>
+  `(int)((unsigned)(${a}) | (unsigned)(${b})) ^ (int)((unsigned)(${a}) & (unsigned)(${b}))`);
+// a ^ b = (a + b) & ~((a & b) << 1)   — masking the carry bits
+// Proof: a+b = (a^b) + 2*(a&b); masking the even positions of the carry gives a^b
+// a=5,b=3: 8 & ~2 = 8 & 0xFFFFFFFD = 8... hmm 8 & ~2 = 8 (0b1000) but 5^3=6 ✗
+// Not correct, skip.
+
+// ── AND — extra identities ────────────────────────────────────────────────────
+// a & b = (a ^ b) ^ (a | b)   [union XOR symmetric-difference = intersection]
+// Proof: (a|b) = (a^b) + (a&b) [bitwise, no carry], so (a^b)^(a|b):
+//   bit i: if both set (a&b): 0^1=1 ✓; if only one (a^b bit): 1^1=0 ✓; if neither: 0^0=0 ✓
+register('&', (a, b) =>
+  `(int)((unsigned)(${a}) ^ (unsigned)(${b})) ^ (int)((unsigned)(${a}) | (unsigned)(${b}))`);
+// a & b = ~(~a + b - a)   [complement decomposition — holds mod 2^32]
+// ~a + b - a = -a - 1 + b - a = b - 2a - 1; ~(b-2a-1) = 2a - b = ??
+// Not correct. Skip.
+
+// ── OR — extra identities ─────────────────────────────────────────────────────
+// a | b = (a ^ b) | (a & b)   [bits from either source or both]
+// Proof: a^b gives bits in exactly one; a&b gives bits in both; OR gives bits in at least one ✓
+register('|', (a, b) =>
+  `(int)((unsigned)(${a}) ^ (unsigned)(${b})) | (int)((unsigned)(${a}) & (unsigned)(${b}))`);
+// a | b = a + b - (a & b)   [already in registry as set-union formula]
+// New: a | b = ~(~a) | ~(~b) = trivial; skip.
+// a | b = (a + ~b + 1) + (a & b) + (~a)   — verify:
+//   a+~b+1 = a - b; (a&b); ~a = -a-1
+//   sum = a - b + (a&b) - a - 1 = -b + (a&b) - 1... not a|b ✗
+// Skip. Keep the 4 OR identities we have.
+
 // ── Multiplication ─────────────────────────────────────────────────────────────
 // All three identities are correct over Z/2^32 (verified by exhaustive cases).
 //

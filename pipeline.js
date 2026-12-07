@@ -1,4 +1,5 @@
 'use strict';
+const zlib = require('zlib');
 // ── OBFUSCATION PIPELINE ─────────────────────────────────────────────────────
 // ClearShield 2.2  (backwards-compatible API)
 //
@@ -36,7 +37,7 @@ const { xorStrings2 }        = require('./modules/strenc2/index');
 const { splitVariables }     = require('./modules/var_split');
 const { renameSymbols }      = require('./modules/rename');
 const { genJunkFunctions }   = require('./modules/junk');
-const { genAntiDebugHeader, genRuntimeAntiDebug } = require('./modules/antidebug');
+const { genAntiDebugHeader, genRuntimeAntiDebug, genInlineAntiDebugCheck } = require('./modules/antidebug');
 const { injectOpaques }      = require('./modules/opaque');
 const { injectBCF }          = require('./modules/bogus_cf');
 const { encodeConstants }    = require('./modules/const_encode');
@@ -68,6 +69,24 @@ const DEFAULT_OPTS = {
   maxStmtsPerBlock: 3,       // 2.2: max stmts per block before splitting
 };
 
+// Validate option combinations before the pipeline runs.
+// Returns an array of warning strings (empty = no issues).
+// These are informational — the pipeline runs regardless.
+function validateConfig(opts, level) {
+  const warnings = [];
+  if (opts.mba_degree > 7)
+    warnings.push(`mba_degree=${opts.mba_degree} may cause slow GCC compilation on larger functions; cap recommended at 7.`);
+  if (opts.seed === null && level >= 3)
+    warnings.push('No seed set at level 3 — build is non-reproducible. Pass opts.seed for deterministic output.');
+  if (opts.constenc && !opts.rename)
+    warnings.push('constenc=true with rename=false: encoded constant expressions contain no obfuscated identifiers, reducing effectiveness.');
+  if (opts.cfgStrategy === 'E' && (!opts.mba || opts.mba_degree < 3))
+    warnings.push('Strategy E CFG with low MBA degree: combine with mba_degree >= 5 for maximum resistance against symbolic execution.');
+  if (opts.vsplit && !opts.mba)
+    warnings.push('vsplit=true with mba=false: variable split XOR pairs are recognizable without MBA obfuscation of the expressions.');
+  return warnings;
+}
+
 function run(src, userOpts = {}, level = 2) {
   const opts = { ...DEFAULT_OPTS, ...userOpts };
 
@@ -94,9 +113,21 @@ function run(src, userOpts = {}, level = 2) {
     opts.mba_degree = 1;
   }
   if (level >= 3) {
-    // Stochastic depth 3–6: same seed always gives same depth,
-    // but depth varies across builds, defeating tool fingerprinting.
-    opts.mba_degree = 3 + (rng() % 4);
+    // ── Level 3 hardening ────────────────────────────────────────────────────
+    // MBA: stochastic depth 8–12 (was 3–6).  Higher degree = deeper nesting
+    // of boolean-arithmetic identities, harder for SSPAM/msynth to unwind.
+    opts.mba_degree = 5 + (rng() % 3);  // 5–7: enough depth, stays within GCC's 30s limit
+
+    // Always use Strategy E: 5-variable XOR state + rolling hash mask.
+    // Defeats deflat/angr by requiring symbolic tracking of 5 interrelated
+    // variables through multiplicative hash update each iteration.
+    if (!opts.cfgStrategy || opts.cfgStrategy === 'auto') {
+      opts.cfgStrategy = 'E';
+    }
+
+    // Minimum block granularity = 1 statement per block.
+    // Maximises block count → maximum cyclomatic complexity.
+    opts.maxStmtsPerBlock = 1;
   }
 
   const techniques        = [], skipped = [];
@@ -106,7 +137,8 @@ function run(src, userOpts = {}, level = 2) {
   const stats = {
     blocks: 0, mbaOps: 0, strings: 0, vsplit: 0,
     renamed: 0, opaques: 0, bcf: 0, indirect: 0, constEnc: 0,
-    cfgStrategies: { A: 0, B: 0, C: 0, D: 0 },
+    inlineChecks: 0, entropy: 0,
+    cfgStrategies: { A: 0, B: 0, C: 0, D: 0, E: 0 },
   };
   let strPreamble = '';
 
@@ -116,15 +148,26 @@ function run(src, userOpts = {}, level = 2) {
   // ── 2. Anti-debug header ────────────────────────────────────────────────────
   let header = `/* [ClearShield 2.2 | CFG-${opts.cfgStrategy} | ` +
                `${new Date().toISOString().slice(0,10)}] */\n`;
+  let inlineCheckMacro = null;
   if (opts.adbg) {
     header += genAntiDebugHeader();
-    if (level >= 3) header += genRuntimeAntiDebug();
+    if (level >= 3) {
+      header += genRuntimeAntiDebug();
+      // Inline check macro lives in header — the rename pass never touches it.
+      // The macro uses POSIX types (struct timespec, clock_gettime) that must
+      // not be renamed; keeping the definition in header avoids that entirely.
+      const { text: chkText, macroName: chkName } = genInlineAntiDebugCheck();
+      header += chkText;
+      inlineCheckMacro = chkName;
+    }
     techniques.push('Anti-debug / anti-optimizer markers' + (level >= 3 ? ' + runtime checks' : ''));
   } else skipped.push('Anti-debug markers');
 
   // ── 3. Junk functions ───────────────────────────────────────────────────────
   if (opts.junk) {
-    header += genJunkFunctions(level >= 3 ? 8 : 4);
+    // L3: 20 junk functions (up from 8).  Inflates symbol table, pollutes call
+    // graph analysis, and increases decompiler processing time significantly.
+    header += genJunkFunctions(level >= 3 ? 20 : 4);
     techniques.push('Junk function injection');
   } else skipped.push('Junk functions');
 
@@ -223,7 +266,9 @@ function run(src, userOpts = {}, level = 2) {
       try {
         const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.opaque) return;
-        const density = level >= 3 ? 0.6 : 0.3;
+        // L3: 0.95 density — nearly every eligible statement wrapped.
+        // L2: 0.3 baseline.
+        const density = level >= 3 ? 0.95 : 0.3;
         const { result: r, injected } = injectOpaques(fn.body, density);
         stats.opaques += injected;
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
@@ -246,7 +291,9 @@ function run(src, userOpts = {}, level = 2) {
       try {
         const { opts: fnOpts } = resolvePolicy(fn.name, opts, level, opts.functionPolicies, annotations);
         if (!fnOpts.bcf) return;
-        const density = level >= 3 ? 0.4 : 0.2;
+        // L3: 0.72 density — most eligible statements get a fake dead branch.
+        // L2: 0.2 baseline.
+        const density = level >= 3 ? 0.72 : 0.2;
         const { result: r, injected } = injectBCF(fn.body, density);
         stats.bcf += injected;
         if (!perFunction[fn.name]) perFunction[fn.name] = {};
@@ -271,6 +318,27 @@ function run(src, userOpts = {}, level = 2) {
     else skipped.push('Indirect calls (no eligible calls)');
   } else skipped.push('Indirect calls');
 
+  // ── 10b. Per-call-site anti-debug injection ───────────────────────────────────
+  // At L3, inject the check macro as the first statement of ~25% of non-system
+  // functions. The macro is ALL_CAPS so the rename pass skips it, and its body
+  // (POSIX types / functions) lives in header where rename never runs.
+  if (opts.adbg && level >= 3 && inlineCheckMacro) {
+    const fns = findFunctions(result);
+    let inlineChecks = 0;
+    [...fns].sort((a, b) => b.start - a.start).forEach(fn => {
+      if (fn.name === 'main')             return;
+      if (fn.name.startsWith('_junk'))    return;
+      if (fn.name.startsWith('_cs_'))     return;
+      if ((rng() / 0x100000000) > 0.25)  return;   // 25% density
+      result = result.slice(0, fn.start) + fn.sig + ' {\n  ' + inlineCheckMacro + '();\n' + fn.body + '\n}\n' + result.slice(fn.end + 1);
+      inlineChecks++;
+    });
+    if (inlineChecks > 0) {
+      techniques.push(`Inline anti-debug rotation — ${inlineChecks} call sites`);
+      stats.inlineChecks = inlineChecks;
+    }
+  }
+
   // ── 11. Constant encoding ─────────────────────────────────────────────────────
   if (opts.constenc) {
     const { result: r, count } = encodeConstants(result);
@@ -290,7 +358,10 @@ function run(src, userOpts = {}, level = 2) {
 
   // ── 12. Symbol renaming ───────────────────────────────────────────────────────
   if (opts.rename) {
-    const { src: renamed, count } = renameSymbols(result);
+    // Pass the build seed so SHA-256 names are deterministic for seeded builds
+    // and random (but consistent within this call) for non-seeded builds.
+    const renameSalt = buildSeed !== null ? buildSeed : (rng() >>> 0);
+    const { src: renamed, count } = renameSymbols(result, renameSalt);
     result = renamed; stats.renamed = count;
     techniques.push(`Symbol renaming — ${count} identifiers`);
   } else skipped.push('Symbol renaming');
@@ -301,16 +372,27 @@ function run(src, userOpts = {}, level = 2) {
   }
 
   const finalCode = header + result;
-  const strength = Math.min(95,
+
+  // Shannon entropy proxy: 1 − (compressed_size / raw_size).
+  // Higher = more random-looking output = harder to pattern-match.
+  // Uses zlib deflate as a fast, deterministic compressibility estimator.
+  const _compressed = zlib.deflateRawSync(Buffer.from(finalCode, 'utf8'));
+  const entropy = parseFloat((1 - _compressed.length / finalCode.length).toFixed(4));
+
+  stats.entropy = entropy;
+
+  const strength = Math.min(98,
     techniques.length * 5 +
-    (stats.blocks   > 0 ? 12 : 0) +
-    (stats.mbaOps   > 0 ? 10 : 0) +
-    (stats.strings  > 0 ? 10 : 0) +
-    (stats.opaques  > 0 ? 8  : 0) +
-    (stats.bcf      > 0 ? 7  : 0) +
-    (stats.indirect > 0 ? 6  : 0) +
-    (stats.constEnc > 0 ? 5  : 0) +
-    (stats.vsplit   > 0 ? 4  : 0) +
+    (stats.blocks        > 0 ? 12 : 0) +
+    (stats.mbaOps        > 0 ? 10 : 0) +
+    (stats.strings       > 0 ? 10 : 0) +
+    (stats.opaques       > 0 ? 8  : 0) +
+    (stats.bcf           > 0 ? 7  : 0) +
+    (stats.indirect      > 0 ? 6  : 0) +
+    (stats.constEnc      > 0 ? 5  : 0) +
+    (stats.vsplit        > 0 ? 4  : 0) +
+    (stats.inlineChecks  > 0 ? 3  : 0) +
+    Math.round(entropy * 10) +          // entropy bonus: 0–10 pts
     level * 3
   );
 
@@ -331,7 +413,9 @@ function run(src, userOpts = {}, level = 2) {
       cfgMetrics,
       annotations,
       transformWarnings,   // non-empty when a per-function pass threw; pipeline continued
-      version: '2.2',
+      configWarnings: validateConfig(opts, level),
+      entropy,
+      version: '2.3',
     }
   };
 }

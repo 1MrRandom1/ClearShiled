@@ -74,6 +74,19 @@ function containsCall(node) {
   return false;
 }
 
+// Returns true if text contains a post/pre increment or decrement operator.
+// MBA identities duplicate their operands, so s[i++] would increment i twice.
+function hasSideEffect(text) {
+  return /\+\+|--/.test(text);
+}
+
+// Returns true if text contains a 64-bit integer literal suffix (LL/ULL/etc.)
+// MBA identities cast to (unsigned) which is 32-bit, truncating high bits.
+const RE_64BIT = /\b(?:0[xX][0-9a-fA-F]+|[0-9]+)[uU]?[lL]{2}[uU]?\b/;
+function is64BitExpr(text) {
+  return RE_64BIT.test(text);
+}
+
 // Recursively collect MBA edits (top-down, non-overlapping).
 function collectEdits(node, src, edits) {
   if (!node) return;
@@ -96,6 +109,18 @@ function collectEdits(node, src, edits) {
           // Guard: skip if either operand contains a function call — substituting
           // would evaluate the call multiple times (e.g. fib(n-1)+fib(n-2) × 4 calls).
           if (containsCall(left) || containsCall(right)) {
+            for (let i = 0; i < node.childCount; i++) collectEdits(node.child(i), src, edits);
+            return;
+          }
+          // Guard: skip if either operand has side effects (++/--) — MBA duplicates
+          // operands so s[i++] would increment i multiple times.
+          if (hasSideEffect(leftText) || hasSideEffect(rightText)) {
+            for (let i = 0; i < node.childCount; i++) collectEdits(node.child(i), src, edits);
+            return;
+          }
+          // Guard: skip if either operand is a 64-bit literal — MBA casts to
+          // (unsigned) which is 32-bit, truncating the high 32 bits.
+          if (is64BitExpr(leftText) || is64BitExpr(rightText)) {
             for (let i = 0; i < node.childCount; i++) collectEdits(node.child(i), src, edits);
             return;
           }

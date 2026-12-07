@@ -14,17 +14,7 @@
 //   7. Everything else → consistent random hex name
 // ────────────────────────────────────────────────────────────────────────────
 
-const { rs, rh, rng } = require('./utils');
-
-// Lookalike name: same _[8-char] structure as rs() but with 0→O and 1→l
-// substitutions so the identifier is not pure [0-9a-f] and cannot be
-// bulk-matched or stripped by a single regex.
-function rn() {
-  if (rng() % 2 === 0) {
-    return '_' + rh(8).replace(/0/g, 'O').replace(/1/g, 'l');
-  }
-  return rs();
-}
+const { rs, rng, sha256Name } = require('./utils');
 
 const RESERVED = new Set([
   // ── C89/C90 keywords ───────────────────────────────────────────────────────
@@ -109,12 +99,12 @@ const RESERVED = new Set([
 function shouldSkip(id) {
   if (RESERVED.has(id))                     return true;  // reserved word
   if (id.startsWith('__'))                  return true;  // compiler builtin (__attribute__, __extension__, etc.)
-  if (/^[A-Z_][A-Z0-9_]{1,}$/.test(id))   return true;  // ALL_CAPS macro
+  if (/^[A-Z_][A-Z0-9_]*$/.test(id))       return true;  // ALL_CAPS macro (incl. single-char)
   if (/^_[0-9a-fOl]{8}$/.test(id))         return true;  // already obfuscated (hex or lookalike)
   return false;
 }
 
-function renameLine(line, map, counter) {
+function renameLine(line, map, counter, salt, reverseMap) {
   let result = '';
   let i = 0;
   const n = line.length;
@@ -161,7 +151,7 @@ function renameLine(line, map, counter) {
       if (shouldSkip(id)) {
         result += id;
       } else {
-        if (!map.has(id)) { map.set(id, rn()); counter.n++; }
+        if (!map.has(id)) { allocName(salt, id, map, reverseMap); counter.n++; }
         result += map.get(id);
       }
       i = j;
@@ -174,14 +164,42 @@ function renameLine(line, map, counter) {
   return result;
 }
 
-function renameSymbols(src) {
-  const map     = new Map();
-  const counter = { n: 0 };
+// Allocate a SHA-256-based name for `id` using `salt`, with collision detection.
+// If two identifiers produce the same 8-char hash prefix (p ≈ 1.2e-6 per pair),
+// we perturb the input and retry. After 10 retries, fall back to PRNG.
+function allocName(salt, id, map, reverseMap) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = sha256Name(salt, attempt === 0 ? id : id + '\x01' + attempt);
+    if (!reverseMap.has(candidate)) {
+      map.set(id, candidate);
+      reverseMap.set(candidate, id);
+      return candidate;
+    }
+  }
+  // Extremely unlikely 10-collision; fall back to PRNG (non-reproducible even
+  // for seeded builds, but correct — the rename map still stays consistent).
+  const fallback = rs();
+  map.set(id, fallback);
+  reverseMap.set(fallback, id);
+  return fallback;
+}
+
+// seed: build seed (string or number) for deterministic SHA-256 names.
+//       Pass null/undefined for non-seeded builds; a random salt is used.
+function renameSymbols(src, seed) {
+  // For non-seeded builds, generate a random 32-bit salt once per pass.
+  // This keeps names unpredictable even without a fixed seed, while still
+  // being consistent within the same renameSymbols() call.
+  const salt = (seed !== null && seed !== undefined) ? String(seed) : String(rng() >>> 0);
+
+  const map        = new Map();
+  const reverseMap = new Map();   // obfName → original id, for collision detection
+  const counter    = { n: 0 };
 
   const processed = src.split('\n').map(line => {
     // Don't touch preprocessor lines (#include, #define, etc.)
     if (line.trim().startsWith('#')) return line;
-    return renameLine(line, map, counter);
+    return renameLine(line, map, counter, salt, reverseMap);
   });
 
   return { src: processed.join('\n'), map, count: counter.n };

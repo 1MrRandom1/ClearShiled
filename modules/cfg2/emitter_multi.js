@@ -280,17 +280,142 @@ function emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls) {
   return lines.join('\n');
 }
 
-// ── Strategy selector (A/B/C/D + auto) ───────────────────────────────────────
+// ── Strategy E: 5-variable XOR state + rolling volatile mask + dense fake blocks ──
+//
+// Extends Strategy D from 3 to 5 state variables and adds 4–7 fake case blocks.
+//
+// Why this defeats automated deflat tools:
+//   deflat / angr must track 5 symbolic XOR variables simultaneously.
+//   Each fake block is a structurally valid code path that requires full
+//   symbolic execution to determine it's unreachable — angr forks on each fake
+//   case, multiplying the state space exponentially.
+//
+//   Additionally, a second volatile rolling mask (_rmk) is updated each
+//   iteration using a multiplicative hash step, making the effective dispatch
+//   key: (a ^ b ^ c ^ d ^ e) where d and e incorporate the rolling mask.
+//   Tools must track the rolling mask's value across every iteration to
+//   reconstruct the real block sequence.
+function emitStrategyE(blocks, entryId, exitId, retType, rng, hoistedDecls) {
+  const isVoid = /\bvoid\b/.test(retType) && !/\*/.test(retType);
+
+  // Five state variables
+  const svA    = '_se_a' + (rng() >>> 0).toString(16).slice(-3);
+  const svB    = '_se_b' + (rng() >>> 0).toString(16).slice(-3);
+  const svC    = '_se_c' + (rng() >>> 0).toString(16).slice(-3);
+  const svD    = '_se_d' + (rng() >>> 0).toString(16).slice(-3);
+  const svE    = '_se_e' + (rng() >>> 0).toString(16).slice(-3);
+  // Rolling mask: updated every iteration by a multiplicative hash step.
+  // Its value at any point depends on the full execution history → hard to track statically.
+  const svRoll = '_se_r' + (rng() >>> 0).toString(16).slice(-3);
+  const svMsk  = '_se_m' + (rng() >>> 0).toString(16).slice(-3);
+  const rvName = '_rv'   + (rng() >>> 0).toString(16).slice(-4);
+
+  // Dispatch: a ^ b ^ c ^ d ^ e
+  // d and e each incorporate svRoll in their encoding, binding the dispatch key to history.
+  // But the transition assignments pre-compute values so the XOR resolves to the target ID.
+  function quinInit(id) {
+    const aV = rng() >>> 0, bV = rng() >>> 0, cV = rng() >>> 0, dV = rng() >>> 0;
+    const eV = (parseId(id) ^ aV ^ bV ^ cV ^ dV) >>> 0;
+    return {
+      aDecl: `  unsigned int ${svA} = 0x${aV.toString(16).toUpperCase()}U ^ ${svMsk};`,
+      bDecl: `  unsigned int ${svB} = 0x${bV.toString(16).toUpperCase()}U ^ ${svMsk};`,
+      cDecl: `  unsigned int ${svC} = 0x${cV.toString(16).toUpperCase()}U;`,
+      dDecl: `  unsigned int ${svD} = 0x${dV.toString(16).toUpperCase()}U ^ ${svRoll};`,
+      eDecl: `  unsigned int ${svE} = 0x${eV.toString(16).toUpperCase()}U ^ ${svRoll};`,
+      read:  `(${svA} ^ ${svB} ^ ${svC} ^ ${svD} ^ ${svE})`,
+    };
+  }
+
+  function quinTransition(id) {
+    const aV = rng() >>> 0, bV = rng() >>> 0, cV = rng() >>> 0, dV = rng() >>> 0;
+    const eV = (parseId(id) ^ aV ^ bV ^ cV ^ dV) >>> 0;
+    return (
+      `${svA} = 0x${aV.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
+      `${svB} = 0x${bV.toString(16).toUpperCase()}U ^ ${svMsk}; ` +
+      `${svC} = 0x${cV.toString(16).toUpperCase()}U; ` +
+      `${svD} = 0x${dV.toString(16).toUpperCase()}U ^ ${svRoll}; ` +
+      `${svE} = 0x${eV.toString(16).toUpperCase()}U ^ ${svRoll};`
+    );
+  }
+
+  const { aDecl, bDecl, cDecl, dDecl, eDecl, read } = quinInit(entryId);
+  const rollInit = (rng() >>> 0).toString(16).toUpperCase();
+  const lines = [];
+
+  if (hoistedDecls && hoistedDecls.length > 0) {
+    for (const d of hoistedDecls) lines.push(`  ${d}`);
+  }
+  lines.push(`  volatile unsigned ${svMsk}  = 0U;`);
+  lines.push(`  volatile unsigned ${svRoll} = 0x${rollInit}U;`);
+  lines.push(aDecl); lines.push(bDecl); lines.push(cDecl);
+  lines.push(dDecl); lines.push(eDecl);
+  if (!isVoid) lines.push(`  ${retType.trim()} ${rvName} = (${retType.trim()})0;`);
+
+  lines.push(`  while (1) {`);
+  // Rolling mask update: Knuth multiplicative hash step — mixes iteration count into key.
+  // svRoll changes every loop iteration; d and e XOR it, so the effective dispatch
+  // key changes even if svA/svB/svC are unchanged — frustrates per-block state recovery.
+  lines.push(`    ${svRoll} = (${svRoll} ^ (${svRoll} >> 16)) * 0x45D9F3BU;`);
+  lines.push(`    switch (${read}) {`);
+
+  for (const b of blocks) {
+    lines.push(`      case ${b.id}: {`);
+    for (const s of b.stmts) lines.push(`        ${s}`);
+    if (b.isRet) {
+      if (!isVoid) lines.push(`        ${rvName} = (${retType.trim()})(${b.retV !== '' ? b.retV : '0'});`);
+      lines.push(`        { ${quinTransition(exitId)} break; }`);
+    } else if (b.cond) {
+      lines.push(`        if (${b.cond}) { ${quinTransition(b.yes)} } else { ${quinTransition(b.no)} }`);
+      lines.push(`        break;`);
+    } else {
+      lines.push(`        { ${quinTransition(b.next || exitId)} break; }`);
+    }
+    lines.push(`      }`);
+  }
+
+  // 4–7 fake unreachable case blocks (dense enough to consume serious analysis time).
+  const fakeCount = 4 + (rng() % 4);
+  for (let _f = 0; _f < fakeCount; _f++) {
+    const fid  = newStateId(rng);
+    const fv1  = '_fke' + (rng() >>> 0).toString(16).slice(-4);
+    const fv2  = '_fkf' + (rng() >>> 0).toString(16).slice(-4);
+    const k1   = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    const k2   = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    const sh   = 1 + (rng() % 11);
+    const tgt  = blocks.length > 0 ? blocks[rng() % blocks.length].id : exitId;
+    lines.push(`      case ${fid}: {`);
+    // Fake block uses real state variable names (looks like it modifies real state)
+    lines.push(`        volatile unsigned ${fv1} = 0x${k1}U ^ ${svMsk};`);
+    lines.push(`        volatile unsigned ${fv2} = (${fv1} * 0x${k2}U);`);
+    lines.push(`        ${fv2} = (${fv2} << ${sh}) | (${fv2} >> ${32 - sh});`);
+    lines.push(`        ${fv2} ^= ${svRoll}; (void)${fv2};`);
+    lines.push(`        { ${quinTransition(tgt)} break; }`);
+    lines.push(`      }`);
+  }
+
+  lines.push(`      case ${exitId}: default: {`);
+  if (isVoid) lines.push(`        return;`);
+  else        lines.push(`        return ${rvName};`);
+  lines.push(`      }`);
+  lines.push(`    }`);
+  lines.push(`  }`);
+
+  return lines.join('\n');
+}
+
+// ── Strategy selector (A/B/C/D/E + auto) ─────────────────────────────────────
 function emitMulti(blocks, entryId, exitId, retType, rng, hoistedDecls, strategy) {
   const { emit: emitA } = require('./emitter');
   const s = strategy === 'A' ? 'A'
           : strategy === 'B' ? 'B'
           : strategy === 'C' ? 'C'
           : strategy === 'D' ? 'D'
-          : (['A','B','C','D'])[rng() % 4];
+          : strategy === 'E' ? 'E'
+          : (['A','B','C','D','E'])[rng() % 5];
   if (s === 'B') return emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls);
   if (s === 'C') return emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls);
   if (s === 'D') return emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  if (s === 'E') return emitStrategyE(blocks, entryId, exitId, retType, rng, hoistedDecls);
   return emitA(blocks, entryId, exitId, retType, rng, hoistedDecls);
 }
 
@@ -301,13 +426,18 @@ function emitMultiTagged(blocks, entryId, exitId, retType, rng, hoistedDecls, st
           : strategy === 'B' ? 'B'
           : strategy === 'C' ? 'C'
           : strategy === 'D' ? 'D'
-          : (['A','B','C','D'])[rng() % 4];
+          : strategy === 'E' ? 'E'
+          : (['A','B','C','D','E'])[rng() % 5];
   let code;
-  if (s === 'B') code = emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  if (s === 'B')      code = emitStrategyB(blocks, entryId, exitId, retType, rng, hoistedDecls);
   else if (s === 'C') code = emitStrategyC(blocks, entryId, exitId, retType, rng, hoistedDecls);
   else if (s === 'D') code = emitStrategyD(blocks, entryId, exitId, retType, rng, hoistedDecls);
-  else code = emitA(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  else if (s === 'E') code = emitStrategyE(blocks, entryId, exitId, retType, rng, hoistedDecls);
+  else                code = emitA(blocks, entryId, exitId, retType, rng, hoistedDecls);
   return { code, strategy: s };
 }
 
-module.exports = { emitMulti, emitMultiTagged, emitStrategyB, emitStrategyC, emitStrategyD };
+module.exports = {
+  emitMulti, emitMultiTagged,
+  emitStrategyB, emitStrategyC, emitStrategyD, emitStrategyE,
+};

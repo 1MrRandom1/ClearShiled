@@ -1,6 +1,8 @@
 'use strict';
 // ── Shared utilities used by all modules ────────────────────────────────────
 
+const crypto = require('crypto');
+
 let _seed = Date.now();
 
 // Set a deterministic seed for reproducible builds (ClearShield 2.1).
@@ -101,4 +103,20 @@ function findFunctions(src) {
   return fns;
 }
 
-module.exports = { reseed, seedWith, rng, rh, rs, stateId, matchBrace, matchParen, stripComments, findFunctions };
+// SHA-256-based symbol name: deterministic per (salt, identifier) pair,
+// cryptographically unpredictable without the salt.
+// Returns '_' + 8-char hex-or-lookalike string.
+// Two different identifiers collide with probability ~1.2e-6 at 100 symbols.
+function sha256Name(salt, id) {
+  const h = crypto.createHash('sha256')
+    .update(String(salt) + '\x00' + id)
+    .digest('hex');
+  const raw = h.slice(0, 8);
+  // Deterministic lookalike substitution: bit 0 of the 9th nibble is
+  // unpredictable from the name alone without the full hash.
+  return '_' + (parseInt(h[8], 16) & 1
+    ? raw.replace(/0/g, 'O').replace(/1/g, 'l')
+    : raw);
+}
+
+module.exports = { reseed, seedWith, rng, rh, rs, stateId, matchBrace, matchParen, stripComments, findFunctions, sha256Name };

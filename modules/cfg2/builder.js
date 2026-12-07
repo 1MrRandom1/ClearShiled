@@ -144,6 +144,18 @@ class CfgBuilder {
 
         const nm = nameNode ? nameNode.text : child.text;
         const vl = valueNode ? valueNode.text : '0';
+
+        // Struct/array aggregate initializers (value starts with '{') cannot be
+        // split into hoist + assignment: `ops = { A, B }` is invalid C without a
+        // compound literal. Hoist the entire declaration with its initializer.
+        if (vl.trim().startsWith('{')) {
+          if (!this._declaredNames.has(nm)) {
+            this.hoistedDecls.push(`${baseType} ${child.text};`);
+            this._declaredNames.add(nm);
+          }
+          continue;
+        }
+
         const isStaticLike = /\b(static|volatile|const)\b/.test(baseType);
         if (isStaticLike) {
           // Keep static/volatile/const initializers in the declaration —

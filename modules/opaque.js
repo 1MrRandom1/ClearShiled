@@ -47,6 +47,20 @@ function mkVol() {
   return { decl: `volatile unsigned ${v} = 0x${val}U;`, v };
 }
 
+// Two DISTINCT volatile locals — used for pointer-address predicates.
+// At runtime their addresses are always different (separate stack slots).
+// Z3 BV theory treats &p and &q as independent free symbolics → can't prove ≠.
+function mkVolPair() {
+  const p  = rs(), q  = rs();
+  const v1 = ((rng() | 1) >>> 0).toString(16).toUpperCase();
+  const v2 = ((rng() | 2) >>> 0).toString(16).toUpperCase();
+  return {
+    declP: `volatile unsigned ${p} = 0x${v1}U;`,
+    declQ: `volatile unsigned ${q} = 0x${v2}U;`,
+    p, q,
+  };
+}
+
 // ── Single-variable TRUE predicates ─────────────────────────────────────────
 const TRUE_PREDS = [
   v => `(${v} | ~${v}) == (unsigned)-1`,
@@ -86,6 +100,35 @@ const TRUE_PREDS_2V = [
   (a, b) => `((unsigned)(${a}) ^ (unsigned)(${b})) == ((unsigned)(${b}) ^ (unsigned)(${a}))`,
   // ORing any value can only increase: a | b ≥ a (ORing sets bits, never clears)
   (a, b) => `((unsigned)(${a}) | (unsigned)(${b})) >= (unsigned)(${a})`,
+];
+
+// ── Pointer-address TRUE predicates ──────────────────────────────────────────
+// Defeat Z3-BV-based tools (D-810): Z3 BV has no memory model, so it cannot
+// determine the relationship between two stack-variable addresses.  It treats
+// &p and &q as independent unconstrained symbolics → cannot prove ≠ → will
+// NOT eliminate these as opaque predicates.
+// At runtime they are always TRUE: distinct volatile locals live at distinct
+// stack addresses, and no stack address is NULL.
+//
+// (size_t) cast: sizeof(size_t) >= sizeof(void*) on all C99 platforms, and
+// size_t is defined by <stddef.h> (pulled in by any standard header).
+const TRUE_PREDS_ADDR = [
+  // Two distinct stack locals have different addresses (always)
+  (p, q) => `(size_t)(volatile void *)&${p} != (size_t)(volatile void *)&${q}`,
+  // Stack addresses are never NULL
+  (p)    => `(volatile void *)&${p} != (volatile void *)0`,
+  // Addresses of two locals are never bitwise equal
+  (p, q) => `((size_t)(volatile void *)&${p} ^ (size_t)(volatile void *)&${q}) != 0U`,
+  // Address of p is not equal to address of q (pointer form, no cast)
+  (p, q) => `(volatile void *)&${p} != (volatile void *)&${q}`,
+];
+
+// ── Pointer-address FALSE predicates ─────────────────────────────────────────
+const FALSE_PREDS_ADDR = [
+  // Two distinct stack locals NEVER have the same address
+  (p, q) => `(size_t)(volatile void *)&${p} == (size_t)(volatile void *)&${q}`,
+  // Stack addresses are never NULL — so the negation is always false
+  (p)    => `(volatile void *)&${p} == (volatile void *)0`,
 ];
 
 // ── Three-variable TRUE predicates ───────────────────────────────────────────
@@ -130,8 +173,21 @@ const FALSE_PREDS = [
 const truePred  = v => TRUE_PREDS [rng() % TRUE_PREDS.length ](v);
 const falsePred = v => FALSE_PREDS[rng() % FALSE_PREDS.length](v);
 
+// Generate a realistic-looking dead-branch body (harder to identify as junk than dv^=~dv).
+function deadBranchBody(dv, indent) {
+  const k1 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  const k2 = (rng() >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  const sh = 1 + (rng() % 11);
+  switch (rng() % 4) {
+    case 0: return `${indent}    { volatile unsigned _${dv} = 0x${k1}U ^ ${dv}; _${dv} = (_${dv} << ${sh}) | (_${dv} >> ${32 - sh}); _${dv} += 0x${k2}U; (void)_${dv}; }`;
+    case 1: return `${indent}    { volatile unsigned _${dv} = 0x${k1}U; _${dv} ^= ${dv} * 2654435761U; _${dv} += 0x${k2}U; (void)_${dv}; }`;
+    case 2: return `${indent}    { volatile unsigned _${dv} = ~${dv} ^ 0x${k1}U; _${dv} = (_${dv} + 0x${k2}U) * 1664525U; (void)_${dv}; }`;
+    default: return `${indent}    { volatile unsigned _${dv} = ${dv} ^ 0x${k1}U; _${dv} += ~_${dv} & 0x${k2}U; (void)_${dv}; }`;
+  }
+}
+
 // Wrap randomly-chosen executable statements in always-true guards.
-// Dead else branch contains an always-false predicate with junk code.
+// Dead else branch contains an always-false predicate + realistic-looking junk.
 // density = probability [0,1] that an eligible statement gets wrapped.
 function injectOpaques(body, density = 0.35) {
   const lines = body.split('\n');
@@ -156,51 +212,99 @@ function injectOpaques(body, density = 0.35) {
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
     if (eligible && (rng() / 0x100000000) < density) {
-      const dv = rs();
-      const roll = rng() % 10;
+      const dv   = rs();
+      const dvHex = (rng() >>> 0).toString(16).toUpperCase();
+      const roll  = rng() % 12;
 
       if (roll === 0) {
-        // ~10%: three-variable algebraic predicate — hardest to prove automatically
+        // ~8%: three-variable algebraic predicate
         const a = mkVol(), b = mkVol(), c = mkVol();
         const pred = TRUE_PREDS_3V[rng() % TRUE_PREDS_3V.length](a.v, b.v, c.v);
-        out.push(`${indent}{ ${a.decl} ${b.decl} ${c.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}{ ${a.decl} ${b.decl} ${c.decl} volatile unsigned ${dv} = 0x${dvHex}U;`);
         out.push(`${indent}  if (${pred}) {`);
         out.push(`${indent}    ${trimmed}`);
         out.push(`${indent}  } else {`);
-        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(deadBranchBody(dv, indent));
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
+
       } else if (roll === 1) {
-        // ~10%: chain two single-variable predicates with AND
+        // ~8%: pointer-address predicate (defeats Z3-BV / D-810)
+        const pp = mkVolPair();
+        const pt = TRUE_PREDS_ADDR[rng() % TRUE_PREDS_ADDR.length](pp.p, pp.q);
+        const pf = FALSE_PREDS_ADDR[rng() % FALSE_PREDS_ADDR.length](pp.p, pp.q);
+        out.push(`${indent}{ ${pp.declP} ${pp.declQ} volatile unsigned ${dv} = 0x${dvHex}U;`);
+        out.push(`${indent}  if (${pt}) {`);
+        out.push(`${indent}    ${trimmed}`);
+        out.push(`${indent}  } else {`);
+        out.push(`${indent}    if (${pf}) {`);
+        out.push(deadBranchBody(dv, indent));
+        out.push(`${indent}    }`);
+        out.push(`${indent}  }`);
+        out.push(`${indent}}`);
+
+      } else if (roll === 2) {
+        // ~8%: single-addr NULL check (stack pointer never NULL)
+        const pp = mkVolPair();
+        const pt = TRUE_PREDS_ADDR[1](pp.p);     // &p != NULL
+        const pf = FALSE_PREDS_ADDR[1](pp.q);    // &q == NULL
+        out.push(`${indent}{ ${pp.declP} ${pp.declQ} volatile unsigned ${dv} = 0x${dvHex}U;`);
+        out.push(`${indent}  if (${pt}) {`);
+        out.push(`${indent}    ${trimmed}`);
+        out.push(`${indent}  } else {`);
+        out.push(`${indent}    if (${pf}) {`);
+        out.push(deadBranchBody(dv, indent));
+        out.push(`${indent}    }`);
+        out.push(`${indent}  }`);
+        out.push(`${indent}}`);
+
+      } else if (roll === 3) {
+        // ~8%: chained AND of a pointer predicate AND a bitwise predicate
+        const pp = mkVolPair();
+        const a  = mkVol();
+        const pt1 = TRUE_PREDS_ADDR[0](pp.p, pp.q);
+        const pt2 = truePred(a.v);
+        out.push(`${indent}{ ${pp.declP} ${pp.declQ} ${a.decl} volatile unsigned ${dv} = 0x${dvHex}U;`);
+        out.push(`${indent}  if ((${pt1}) && (${pt2})) {`);
+        out.push(`${indent}    ${trimmed}`);
+        out.push(`${indent}  } else {`);
+        out.push(deadBranchBody(dv, indent));
+        out.push(`${indent}  }`);
+        out.push(`${indent}}`);
+
+      } else if (roll === 4) {
+        // ~8%: chain two independent bitwise predicates with AND
         const a1 = mkVol(), a2 = mkVol();
         const pred1 = TRUE_PREDS[rng() % TRUE_PREDS.length](a1.v);
         const pred2 = TRUE_PREDS[rng() % TRUE_PREDS.length](a2.v);
-        out.push(`${indent}{ ${a1.decl} ${a2.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}{ ${a1.decl} ${a2.decl} volatile unsigned ${dv} = 0x${dvHex}U;`);
         out.push(`${indent}  if ((${pred1}) && (${pred2})) {`);
         out.push(`${indent}    ${trimmed}`);
         out.push(`${indent}  } else {`);
-        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(deadBranchBody(dv, indent));
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
-      } else if (roll <= 3) {
-        // ~20%: two-variable predicate
+
+      } else if (roll <= 6) {
+        // ~25%: two-variable bitwise predicate
         const a = mkVol(), b = mkVol();
         const pred = TRUE_PREDS_2V[rng() % TRUE_PREDS_2V.length](a.v, b.v);
-        out.push(`${indent}{ ${a.decl} ${b.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}{ ${a.decl} ${b.decl} volatile unsigned ${dv} = 0x${dvHex}U;`);
         out.push(`${indent}  if (${pred}) {`);
         out.push(`${indent}    ${trimmed}`);
         out.push(`${indent}  } else {`);
-        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(deadBranchBody(dv, indent));
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
+
       } else {
-        // ~65%: single-variable predicate (original path)
+        // ~33%: single-variable bitwise predicate (baseline)
         const a = mkVol();
-        out.push(`${indent}{ ${a.decl} volatile unsigned ${dv} = 0x${(rng()>>>0).toString(16).toUpperCase()}U;`);
+        out.push(`${indent}{ ${a.decl} volatile unsigned ${dv} = 0x${dvHex}U;`);
         out.push(`${indent}  if (${truePred(a.v)}) {`);
         out.push(`${indent}    ${trimmed}`);
         out.push(`${indent}  } else {`);
-        out.push(`${indent}    if (${falsePred(dv)}) { ${dv} ^= ~${dv}; }`);
+        out.push(deadBranchBody(dv, indent));
         out.push(`${indent}  }`);
         out.push(`${indent}}`);
       }
@@ -213,4 +317,8 @@ function injectOpaques(body, density = 0.35) {
   return { result: out.join('\n'), injected };
 }
 
-module.exports = { injectOpaques, mkVol, TRUE_PREDS, TRUE_PREDS_2V, TRUE_PREDS_3V, FALSE_PREDS };
+module.exports = {
+  injectOpaques, mkVol, mkVolPair,
+  TRUE_PREDS, TRUE_PREDS_2V, TRUE_PREDS_3V, TRUE_PREDS_ADDR,
+  FALSE_PREDS, FALSE_PREDS_ADDR,
+};

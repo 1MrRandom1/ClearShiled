@@ -104,6 +104,15 @@ function buildGuard(indent, trimmed, deadStmt) {
   }
 }
 
+// Wrap the dead-compute body in a volatile for-loop that iterates exactly once.
+// The loop is unreachable (the outer if-guard is always true), but decompilers
+// must analyze the loop structure and its iteration variable — adding loop entropy
+// to the CFG and increasing cyclomatic complexity of the dead path.
+function genDeadLoop() {
+  const loopVar = '_fl' + (rng() >>> 0).toString(16).slice(-4);
+  return `for (volatile int ${loopVar} = 0; ${loopVar} < 1; ${loopVar}++) ${genDeadCompute()}`;
+}
+
 // Wrap randomly-chosen executable statements in an always-true guard.
 // Dead else-branch: a convincing perturbed copy (or a no-op if unsafe to clone).
 // density = probability [0,1] that an eligible statement gets wrapped.
@@ -130,7 +139,12 @@ function injectBCF(body, density = 0.25) {
       !/^[A-Za-z_]\w*\s+\*?[A-Za-z_]/.test(trimmed);
 
     if (eligible && (rng() / 0x100000000) < density) {
-      const deadStmt = safeToClone(trimmed) ? perturbConsts(trimmed) : genDeadCompute();
+      // 25% of dead branches use a fake loop (adds loop entropy to dead CFG path).
+      // Loop-wrap only the genDeadCompute path; perturbed-clone stays as a statement.
+      const useLoop = rng() % 4 === 0;
+      const deadStmt = safeToClone(trimmed)
+        ? perturbConsts(trimmed)
+        : (useLoop ? genDeadLoop() : genDeadCompute());
       out.push(...buildGuard(indent, trimmed, deadStmt));
       injected++;
     } else {

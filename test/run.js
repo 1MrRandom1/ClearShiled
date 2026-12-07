@@ -62,7 +62,8 @@ function compile(src) {
     const exeFile = tmpFile('.exe');
     fs.writeFileSync(cFile, src, 'utf8');
     execFile(GCC, [cFile, '-o', exeFile, '-std=c11', '-O0', '-lm',
-                   '-Wno-unused-variable', '-Wno-unused-but-set-variable'],
+                   '-Wno-unused-variable', '-Wno-unused-but-set-variable',
+                   '-Wno-shift-count-overflow'],
       { timeout: 30000, env: GCC_ENV },
       (err, _stdout, stderr) => {
         try { fs.unlinkSync(cFile); } catch (_) {}

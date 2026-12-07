@@ -23,10 +23,21 @@
 
 const { rs, rng } = require('./utils');
 
+// Variadic format-string functions: wrapping these via function pointer triggers
+// -Wformat-security because GCC can't see the format string through the cast.
+const FORMAT_FUNCS = new Set([
+  'printf','fprintf','sprintf','snprintf','vprintf','vfprintf','vsprintf','vsnprintf',
+]);
+
+// Variadic argument macros: these are macros, not functions — &va_start is undefined.
+const VARIADIC_MACROS = new Set([
+  'va_start','va_end','va_arg','va_copy',
+]);
+
 // Functions that are commonly called and worth redirecting
 // (not deeply reserved — we want to intercept these)
 const TARGETS = new Set([
-  'printf','fprintf','sprintf','snprintf','puts','fputs','fgets',
+  'puts','fputs','fgets',
   'malloc','calloc','realloc','free',
   'memcpy','memmove','memset','memcmp',
   'strlen','strcpy','strncpy','strcat','strcmp','strncmp',
@@ -65,6 +76,7 @@ function indirectCalls(src, includeStdlib = false) {
       if (isKw) return m;
 
       const isStdlib = TARGETS.has(name);
+      if (FORMAT_FUNCS.has(name)) return m;  // never wrap variadic format functions
       if (isStdlib && !includeStdlib) return m;
       if (!isStdlib && /^_[0-9a-f]{8}$/.test(name)) return m; // already obfuscated
 
@@ -107,7 +119,9 @@ function indirectCallsSimple(src, includeStdlib = false) {
       const isStdl = TARGETS.has(name);
       const isObf  = /^_[0-9a-fOl]{8}$/.test(name);  // hex or lookalike names
 
-      const shouldWrap = !isKw && !isType && !isObf && (!isStdl || includeStdlib);
+      const isFmt  = FORMAT_FUNCS.has(name);
+      const isVaMacro = VARIADIC_MACROS.has(name);
+      const shouldWrap = !isKw && !isType && !isObf && !isFmt && !isVaMacro && (!isStdl || includeStdlib);
       if (shouldWrap) {
         const fp = rs();
         // volatile qualifier forces the compiler to load the pointer from memory
